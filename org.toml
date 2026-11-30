@@ -5,6 +5,8 @@
 org = "OpenShock"
 # `apply` refuses to run as anyone else.
 bot_account = "hhvrc"
+# Except as a GitHub App, which is how .github/workflows/sync.yml runs it.
+bot_app = true
 # Repos no check should ever touch.
 exclude = []
 
@@ -204,6 +206,9 @@ PackageProjectUrl = "https://openshock.org"
 # Rulesets on GitHub with no file here are deleted, so the files are the only source of truth.
 # Set to false to only report them.
 prune = true
+# App id of the GitHub App .github/workflows/sync.yml runs as.
+# It is added as a bypass actor to every ruleset that would stop a commit to a repo's default branch.
+# direct_commit_app = 0
 
 [[rulesets.managed]]
 file = "rulesets/shared/main-branches.json"

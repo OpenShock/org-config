@@ -1,0 +1,52 @@
+name: sync
+
+# Applies the desired state to every repo in the org: renovate.json straight to default branches,
+# every other file change as the chore/org-sync pull request, rulesets and settings through the API.
+# Destructive checks (branch deletion) are held back, they only run when named with --check.
+on:
+  push:
+    branches: [master]
+    paths:
+      - org.toml
+      - orgsync/**
+      - renovate/**
+      - rulesets/**
+      - templates/**
+      - .github/workflows/sync.yml
+  # Puts back whatever was changed by hand in a repo since the last run.
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+
+      - run: pip install .
+
+      # The workflow's own token cannot write to other repos.
+      - id: app
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.ORG_SYNC_APP_CLIENT_ID }}
+          private-key: ${{ secrets.ORG_SYNC_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+
+      - run: python -m orgsync apply --yes
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}

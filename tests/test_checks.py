@@ -208,6 +208,31 @@ class RulesetFiles(unittest.TestCase):
         self.assertEqual(saved, ruleset('Tag Protection!', 'deletion', bypass=[BOT]))
         self.assertIn('Tag Protection!', rulesets.desired_rulesets(Repo('Org', 'Other', 'main', 'abc', False), cfg))
 
+    def test_app_bypasses_only_what_blocks_the_default_branch(self):
+        cfg = self.config(extra={
+            'rulesets/repos/Lib/release.json': {**ruleset('release', 'pull_request'), 'conditions': {'ref_name': {'include': ['refs/heads/release'], 'exclude': []}}},
+            'rulesets/repos/Lib/named.json': {**ruleset('named', 'update', bypass=[BOT]), 'conditions': {'ref_name': {'include': ['refs/heads/dev'], 'exclude': []}}},
+        })
+        cfg.data['rulesets']['direct_commit_app'] = 42
+        app = {'actor_id': 42, 'actor_type': 'Integration', 'bypass_mode': 'always'}
+        wanted = rulesets.desired_rulesets(Repo('Org', 'Lib', 'dev', 'abc', False), cfg)
+        self.assertEqual(wanted['reviews']['bypass_actors'], [app])
+        self.assertEqual(wanted['named']['bypass_actors'], [BOT, app])
+        # Deletion rules do not stop a commit, and `release` is not the default branch.
+        self.assertEqual([wanted[n]['bypass_actors'] for n in ('main', 'tags', 'release')], [[], [], []])
+
+    def test_app_bypass_follows_exclusions_and_wildcards(self):
+        def blocks(include, exclude=(), branch='main'):
+            ruleset = {'rules': [{'type': 'pull_request'}], 'conditions': {'ref_name': {'include': include, 'exclude': list(exclude)}}}
+            return rulesets.blocks_default_branch(ruleset, Repo('Org', 'Lib', branch, 'abc', False))
+        self.assertFalse(blocks(['~ALL'], ['refs/heads/main']))
+        self.assertFalse(blocks(['~ALL'], ['~DEFAULT_BRANCH']))
+        self.assertTrue(blocks(['refs/heads/ma*']))
+        # `*` stays within one segment, `**` crosses them, the way GitHub matches refs.
+        self.assertFalse(blocks(['refs/heads/*'], branch='release/1'))
+        self.assertTrue(blocks(['refs/heads/**'], branch='release/1'))
+        self.assertTrue(blocks(['refs/heads/release/*'], ['refs/heads/release/old*'], branch='release/1'))
+
     def test_folders_and_bypass_entries_must_name_a_repo(self):
         cfg = self.config()
         self.assertEqual(cfg.unknown_repos(['app', 'LIB', 'Other']), [])
@@ -423,6 +448,31 @@ class Delivery(unittest.TestCase):
         self.assertEqual(self.deliver(True), [(['CODEOWNERS', 'renovate.json'], True)])
         self.assertEqual(self.deliver(False), [(['CODEOWNERS', 'renovate.json'], False)])
 
+
+    def test_api_changes_come_before_the_direct_commit(self):
+        from orgsync.model import ApiChange
+        repo = Repo('Org', 'App', 'main', 'abc', False)
+        results = [(BY_NAME['renovate'], Result(files={'renovate.json': '{}'})),
+                   (BY_NAME['rulesets'], Result(api=[ApiChange('update ruleset', 'PUT', 'repos/Org/App/rulesets/1', {})]))]
+        calls = []
+        with mock.patch.object(apply, 'deliver_files', lambda repo, files, body, as_commit: calls.append('commit') or 'ok'), \
+                mock.patch.object(gh, 'api', lambda *a, **k: calls.append('api')):
+            apply.apply(repo, results)
+        self.assertEqual(calls, ['api', 'commit'])
+
+
+class Login(unittest.TestCase):
+
+    def login(self, message):
+        def fail(*a, **k):
+            raise gh.GhError(403, message)
+        with mock.patch.object(gh, 'api', fail):
+            return gh.current_login()
+
+    def test_only_an_installation_token_counts_as_the_app(self):
+        self.assertIsNone(self.login('Resource not accessible by integration (HTTP 403)'))
+        with self.assertRaises(gh.GhError):
+            self.login('You have exceeded a secondary rate limit (HTTP 403)')
 
 class Merge(unittest.TestCase):
 

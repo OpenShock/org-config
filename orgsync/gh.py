@@ -107,5 +107,12 @@ def graphql(query: str, variables: dict | None = None) -> dict:
     return json.loads(out)['data']
 
 
-def current_login() -> str:
-    return api('user')['login']
+def current_login() -> str | None:
+    """The user gh is logged in as, None for a GitHub App token, which is no user."""
+    try:
+        return api('user')['login']
+    except GhError as e:
+        # What GitHub answers an installation token. Any other 403, a rate limit for one, is not proof of an App.
+        if e.status == 403 and 'Resource not accessible by integration' in e.message:
+            return None
+        raise

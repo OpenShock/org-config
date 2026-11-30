@@ -127,6 +127,14 @@ def apply(repo: Repo, results: list[tuple[Check, Result]], direct: bool | None =
     committed to the default branch, the rest share the pull request.
     """
     log = []
+    # API changes come first: a ruleset may have to let the App past before it commits to the default branch.
+    for check, result in results:
+        for change in result.api:
+            try:
+                gh.api(change.endpoint, change.method, change.body)
+                log.append(f'[{check.name}] done: {change.summary}')
+            except gh.GhError as e:
+                log.append(f'FAILED [{check.name}] {change.summary}: {e.message}')
     committed = [(c, r) for c, r in results if (c.direct if direct is None else direct)]
     proposed = [(c, r) for c, r in results if (c, r) not in committed]
     # The direct commit comes first, so the pull request is built on top of it.
@@ -139,15 +147,9 @@ def apply(repo: Repo, results: list[tuple[Check, Result]], direct: bool | None =
         except gh.GhError as e:
             hint = ''
             if 'correct permissions' in e.message and any(p.startswith('.github/workflows/') for p in files):
-                hint = ' (workflow files need the workflow scope: `gh auth refresh -h github.com -s workflow`)'
+                hint = (' (workflow files need the Workflows permission on a GitHub App, or the workflow scope:'
+                        ' `gh auth refresh -h github.com -s workflow`)')
             elif as_commit:
                 hint = ' (if the default branch does not take direct commits, apply with --pr)'
             log.append(f'FAILED to commit files: {e.message}{hint}')
-    for check, result in results:
-        for change in result.api:
-            try:
-                gh.api(change.endpoint, change.method, change.body)
-                log.append(f'[{check.name}] done: {change.summary}')
-            except gh.GhError as e:
-                log.append(f'FAILED [{check.name}] {change.summary}: {e.message}')
     return log

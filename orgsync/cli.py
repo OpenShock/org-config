@@ -144,7 +144,9 @@ def main(argv: list[str] | None = None) -> int:
     if held_back:
         print(f'not applying {", ".join(held_back)}: destructive, name it with --check to apply')
     login = gh.current_login()
-    if cfg.bot_account and login != cfg.bot_account:
+    if login is None and cfg.bot_app:
+        login = 'the GitHub App'
+    elif cfg.bot_account and login != cfg.bot_account:
         print(f'gh is logged in as {login}, expected {cfg.bot_account}: run `gh auth switch -u {cfg.bot_account}` first')
         return 2
     if not args.yes:

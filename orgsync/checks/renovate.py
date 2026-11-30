@@ -74,17 +74,40 @@ def _left_behind(config: dict, wanted: dict, presets: str) -> list[str]:
     return lost
 
 
-def dump(value, depth: int = 0) -> str:
-    """JSON with two-space indentation, keeping short lists of plain values on one line."""
+# Prettier's own default, for a repo whose .prettierrc does not set printWidth.
+PRINT_WIDTH = 80
+PRETTIER_CONFIGS = ('.prettierrc', '.prettierrc.json')
+
+
+def print_width(repo: Repo) -> int:
+    """The printWidth the repo's Prettier uses, so running Prettier over renovate.json leaves it as rendered."""
+    for path in PRETTIER_CONFIGS:
+        try:
+            width = json.loads(repo.read(path) or '{}').get('printWidth')
+        except (ValueError, AttributeError):
+            continue
+        if isinstance(width, int):
+            return width
+    return PRINT_WIDTH
+
+
+def dump(value, depth: int = 0, lead: int = 0, width: int = PRINT_WIDTH) -> str:
+    """JSON laid out as Prettier lays it out: two-space indentation, objects always expanded, and a
+    list of plain values on one line when that whole line, `lead` characters before it and the
+    trailing comma included, fits in `width`."""
     pad = '  ' * depth
     if isinstance(value, dict) and value:
-        items = [f'{pad}  {json.dumps(k, ensure_ascii=False)}: {dump(v, depth + 1)}' for k, v in value.items()]
+        items = []
+        for k, v in value.items():
+            key = f'{pad}  {json.dumps(k, ensure_ascii=False)}: '
+            items.append(key + dump(v, depth + 1, len(key), width))
         return '{\n' + ',\n'.join(items) + f'\n{pad}}}'
     if isinstance(value, list) and value:
-        inline = json.dumps(value, ensure_ascii=False)
-        if len(inline) <= 120 and not any(isinstance(v, (dict, list)) for v in value):
+        inline = ', '.join(json.dumps(v, ensure_ascii=False) for v in value)
+        inline = f'[{inline}]'
+        if lead + len(inline) + 1 <= width and not any(isinstance(v, (dict, list)) for v in value):
             return inline
-        return '[\n' + ',\n'.join(f'{pad}  {dump(v, depth + 1)}' for v in value) + f'\n{pad}]'
+        return '[\n' + ',\n'.join(f'{pad}  {dump(v, depth + 1, len(pad) + 2, width)}' for v in value) + f'\n{pad}]'
     return json.dumps(value, ensure_ascii=False)
 
 
@@ -101,7 +124,7 @@ def check(repo: Repo, cfg: Config) -> Result:
         config = None
     if config == wanted:
         return result
-    result.files[path] = dump(wanted) + '\n'
+    result.files[path] = dump(wanted, width=print_width(repo)) + '\n'
     result.details.append(f'`{path}`: regenerate from the rules in {cfg.org}/org-config')
     if not isinstance(config, dict):
         result.details.append(f'`{path}`: was not plain JSON, so what it decided could not be compared')
