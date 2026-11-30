@@ -60,7 +60,7 @@ repos = "renovate/repos"
 # Which rule files a repo gets, in the order they are written into its renovate.json: a later rule wins.
 # A repo that is not listed gets the shared layer and nothing else.
 [renovate.uses]
-API = ["npm", "nuget", "dotnet"]
+API = ["npm", "node", "nuget", "dotnet"]
 Desktop = ["nuget"]
 Desktop-Modules = ["nuget"]
 DiscordBot = ["npm", "node", "nuget", "dotnet"]
@@ -84,9 +84,9 @@ RepositoryServer = ["nuget", "dotnet"]
 "SDK.Python" = ["python"]
 Sentry = ["nuget"]
 ShockOSC = ["nuget"]
-svelte-core = ["npm"]
+svelte-core = ["npm", "node"]
 VROverlay = ["nuget"]
-Wiki = ["npm"]
+Wiki = ["npm", "node"]
 
 # --- community health files ---
 # Report-only unless stated otherwise. `files` and `any_of` are regexes matched against the whole path.
