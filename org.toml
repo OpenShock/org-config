@@ -16,14 +16,15 @@ exclude = []
 
 # SECURITY.md is not managed: every repo inherits the policy in the .github repo, see community.forbidden_files.
 
-# Owners are always named users, never a team: a team is ignored unless it has write access to the repo.
+# Default owners are named users, so someone can own one repo without joining a team that reaches all of them.
+# /SECURITY.md and /.github/ belong to the maintainer team everywhere, see [[teams.access]].
 [[files.managed]]
 path = ".github/CODEOWNERS"
 template = "templates/CODEOWNERS"
 visibility = "public"
 exclude = [".github"]
 remove = ["CODEOWNERS", "docs/CODEOWNERS"]
-# {owners} is who reviews everything else, /SECURITY.md and /.github/ stay with the two maintainers.
+# {owners} is who reviews everything else.
 vars = { owners = "@hhvrc @LucHeart" }
 
 # Repos whose default owners differ from that, in who they are or in who is asked first.
@@ -33,6 +34,15 @@ API = { owners = "@LucHeart @hhvrc" }
 Firmware = { owners = "@hhvrc @nullstalgia @LucHeart" }
 Hardware = { owners = "@nullstalgia @LucHeart @hhvrc" }
 flatbuffers-schemas = { owners = "@hhvrc @LucHeart @nullstalgia" }
+
+# --- team access: raised to at least `permission`, never lowered or removed ---
+
+# CODEOWNERS names this team for /SECURITY.md and /.github/, which GitHub ignores where the team cannot write.
+# Needs the app's organization Members permission.
+[[teams.access]]
+team = "maintainer"
+permission = "maintain"
+visibility = "public"
 
 # --- renovate.json: written out in full, nothing is read from this repo at run time ---
 # Every existing renovate.json is rendered from the files below and replaced as a whole.

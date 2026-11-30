@@ -40,6 +40,7 @@ All of them are configured in [`org.toml`](org.toml).
 
 | Check | Keeps even | How it is applied |
 | --- | --- | --- |
+| `teams` | Teams keep at least the access `org.toml` gives them, so a team named in `CODEOWNERS` counts | API |
 | `files` | Managed files such as `CODEOWNERS`, filled in from `templates/` | PR |
 | `renovate` | An existing `renovate.json` is the one rendered from `renovate/` | Commit to the default branch, PR with `--pr` |
 | `community` | Rules about community files: required, forbidden, must contain, must not contain; issue template security link | Notes, PR for a missing issue template `config.yml` |
@@ -65,8 +66,10 @@ A repo-level `SECURITY.md` replaces the org policy entirely, so local copies are
 `API`, `Frontend` and `Firmware` keep hand-written policies; the `community` check verifies those still contain the shared reporting block.
 
 `CODEOWNERS` is not inherited, so every public repo gets its own copy.
-Owners are named users, never a team.
-The default owners come from `vars` in `org.toml`, and a repo with more of them is listed under `repo_vars`.
+The default owners are named users, so someone can own one repo without being given every repo.
+They come from `vars` in `org.toml`, and a repo with more of them is listed under `repo_vars`.
+`/SECURITY.md` and `/.github/` belong to the `maintainer` team in every repo; the `teams` check gives that team write access everywhere, since GitHub ignores a team that cannot write.
+Any one owner on the matching line can approve: listing more owners asks more people, it never needs more approvals.
 
 ### renovate.json
 
@@ -160,12 +163,12 @@ It runs as a GitHub App, which needs:
 
 | Where | What |
 | --- | --- |
-| The app | Repository permissions, installed on all repos: Contents, Pull requests, Workflows and Administration, all read and write |
+| The app | Repository permissions, installed on all repos: Contents, Pull requests, Workflows and Administration, all read and write. Organization permission: Members, read and write, for the `teams` check |
 | `org-config` variable `ORG_SYNC_APP_CLIENT_ID` | The app's client ID |
 | `org-config` secret `ORG_SYNC_APP_PRIVATE_KEY` | A private key of the app |
 | `org.toml`, `direct_commit_app` | The app's numeric id, so the rulesets let it commit to default branches |
 
-Workflows is needed for the `actions` check, which rewrites workflow files, and Administration for rulesets and settings.
+Workflows is needed for the `actions` check, which rewrites workflow files, Administration for rulesets and settings, and Members for team access.
 
 ## What this does not do
 

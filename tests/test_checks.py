@@ -6,7 +6,7 @@ import unittest
 from unittest import mock
 
 from orgsync import apply, gh
-from orgsync.checks import BY_NAME, actions, branches, community, files, msbuild, renovate, rulesets
+from orgsync.checks import BY_NAME, actions, branches, community, files, msbuild, renovate, rulesets, teams
 from orgsync.config import Config
 from orgsync.model import Repo, Result
 
@@ -351,6 +351,32 @@ lib = { owners = "@a @b @c" }
             self.assertFalse(files.check(repo, cfg).drift)
         self.assertEqual(cfg.unknown_repos(['App', 'Lib']), [])
         self.assertEqual(cfg.unknown_repos(['App']), ['repo_vars.lib for .github/CODEOWNERS'])
+
+
+class TeamAccess(unittest.TestCase):
+
+    def plan(self, repo: Repo, live: list[dict]):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        cfg = make_config(pathlib.Path(tmp.name), '''
+[[teams.access]]
+team = "maintainer"
+permission = "maintain"
+visibility = "public"
+''', {})
+        with mock.patch.object(gh, 'api', lambda path, method='GET', body=None, paginate=False: live):
+            return teams.check(repo, cfg)
+
+    def test_missing_or_weaker_access_is_raised(self):
+        for live, have in (([], 'no access'), ([{'slug': 'Maintainer', 'permission': 'push'}], 'push')):
+            change, = self.plan(Repo('Org', 'App', 'main', 'abc', False), live).api
+            self.assertEqual((change.summary, change.method, change.endpoint, change.body),
+                             (f'team maintainer: {have} -> maintain', 'PUT', 'orgs/Org/teams/maintainer/repos/Org/App', {'permission': 'maintain'}))
+
+    def test_equal_or_stronger_access_and_private_repos_are_left_alone(self):
+        for permission in ('maintain', 'admin'):
+            self.assertFalse(self.plan(Repo('Org', 'App', 'main', 'abc', False), [{'slug': 'maintainer', 'permission': permission}]).drift)
+        self.assertFalse(self.plan(Repo('Org', 'App', 'main', 'abc', True), []).drift)
 
 
 class OpenPullRequest(unittest.TestCase):
