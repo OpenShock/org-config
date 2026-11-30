@@ -3,11 +3,17 @@
   "description": "For repos with NuGet dependencies",
   "packageRules": [
     {
-      "description": "One PR for all non-major NuGet updates, which merges itself. Majors always wait for a human",
+      "description": "NuGet: one PR for every non-major update, which merges itself. Majors wait for a human",
       "matchManagers": ["nuget"],
       "matchUpdateTypes": ["minor", "patch"],
       "groupName": "nuget non-major",
       "automerge": true
+    },
+    {
+      "description": "Our own NuGet packages: no release-age delay, as for @openshock npm packages",
+      "matchManagers": ["nuget"],
+      "matchPackageNames": ["OpenShock.*"],
+      "minimumReleaseAge": null
     }
   ]
 }

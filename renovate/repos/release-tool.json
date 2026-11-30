@@ -1,4 +1,0 @@
-{
-  "description": "Settings only the release tool needs",
-  "postUpdateOptions": ["gomodTidy"]
-}

@@ -1,13 +1,21 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "description": "For repos with Go module dependencies",
+  "postUpdateOptions": ["gomodTidy"],
   "packageRules": [
     {
-      "description": "One PR for all non-major Go module updates, which merges itself. Majors always wait for a human",
+      "description": "Go modules: one PR for every non-major update, which merges itself. Majors wait for a human",
       "matchManagers": ["gomod"],
       "matchUpdateTypes": ["minor", "patch"],
       "groupName": "go non-major",
       "automerge": true
+    },
+    {
+      "description": "Go toolchain: the go and toolchain lines in go.mod and the Go images move together in one PR, majors included, and wait for a human",
+      "matchDepNames": ["go", "golang"],
+      "groupName": "go toolchain",
+      "separateMajorMinor": false,
+      "automerge": false
     }
   ]
 }

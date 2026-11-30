@@ -2,7 +2,7 @@
   "description": "Rules only flatbuffers-schemas needs",
   "packageRules": [
     {
-      "description": "FlatSharp changes generated code, so it gets its own PR and a human",
+      "description": "FlatSharp: a bump changes the generated code, so it gets its own PR and waits for a human",
       "matchPackageNames": ["FlatSharp.**"],
       "groupName": "flatsharp",
       "automerge": false

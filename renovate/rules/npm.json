@@ -4,27 +4,34 @@
   "postUpdateOptions": ["pnpmDedupe"],
   "packageRules": [
     {
-      "description": "One PR for all non-major npm updates, which merges itself. Majors always wait for a human",
+      "description": "npm: one PR for every non-major update, which merges itself. Majors wait for a human",
       "matchManagers": ["npm"],
       "matchUpdateTypes": ["minor", "patch"],
       "groupName": "npm non-major",
       "automerge": true
     },
     {
-      "description": "pnpm overrides are security floors for transitive packages, not versions to bump",
+      "description": "npm overrides: these are security floors for transitive packages, not versions to bump",
       "matchManagers": ["npm"],
       "matchDepTypes": ["pnpm-workspace.overrides", "pnpm.overrides", "overrides"],
       "enabled": false
     },
     {
-      "description": "Our own packages skip the release-age delay, as in pnpm-workspace.yaml",
+      "description": "Our own npm packages: no release-age delay, as in pnpm-workspace.yaml",
       "matchPackageNames": ["@openshock/**"],
       "minimumReleaseAge": null
     },
     {
-      "description": "Wrangler, the Cloudflare adapter and Cloudflare's packages pin each other as peers, so a bump to one alone fails install. They move together in one PR",
+      "description": "Cloudflare: wrangler, the adapter and Cloudflare's packages pin each other as peers, so a bump to one alone fails install. One PR, majors included",
       "matchPackageNames": ["wrangler", "miniflare", "@cloudflare/**", "@sveltejs/adapter-cloudflare"],
-      "groupName": "cloudflare"
+      "groupName": "cloudflare",
+      "separateMajorMinor": false
+    },
+    {
+      "description": "Prettier: bumping it or a plugin reformats the code, which Renovate cannot do, so it gets its own PR for a human to format",
+      "matchPackageNames": ["prettier", "prettier-plugin-*", "@*/prettier-plugin-*"],
+      "groupName": "prettier",
+      "automerge": false
     }
   ]
 }

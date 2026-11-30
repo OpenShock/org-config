@@ -4,15 +4,9 @@
   "cloneSubmodulesFilter": ["packages/svelte-core"],
   "packageRules": [
     {
-      "description": "The pnpm patch is keyed to an exact SignalR version, so bumps need the patch refreshed by hand",
+      "description": "SignalR: the pnpm patch is keyed to an exact version, so every bump needs the patch refreshed by hand",
       "matchPackageNames": ["@microsoft/signalr"],
       "groupName": null,
-      "automerge": false
-    },
-    {
-      "description": "Prettier and its plugins reformat the code when bumped, and Renovate cannot run the formatter, so they get their own PR for a human to format",
-      "matchPackageNames": ["prettier", "prettier-plugin-*"],
-      "groupName": "prettier",
       "automerge": false
     }
   ]

@@ -1,11 +1,12 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "For repos that pin the .NET SDK or build on the .NET images",
+  "description": "For repos that pin the .NET SDK in global.json or build on the .NET images",
   "packageRules": [
     {
-      "description": "The .NET SDK pin and the .NET images must move together, and are bumped by hand",
+      "description": ".NET SDK and images: the SDK pin and the images move together in one PR, majors included, and wait for a human",
       "matchPackageNames": ["dotnet-sdk", "mcr.microsoft.com/dotnet/sdk", "mcr.microsoft.com/dotnet/aspnet", "mcr.microsoft.com/dotnet/runtime"],
       "groupName": "dotnet sdk and images",
+      "separateMajorMinor": false,
       "automerge": false
     }
   ]

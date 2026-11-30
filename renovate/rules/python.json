@@ -3,11 +3,18 @@
   "description": "For repos with Python dependencies",
   "packageRules": [
     {
-      "description": "One PR for all non-major Python updates, which merges itself. Majors always wait for a human",
+      "description": "Python packages: one PR for every non-major update, which merges itself. Majors wait for a human",
       "matchManagers": ["pip_requirements", "pep621", "poetry"],
       "matchUpdateTypes": ["minor", "patch"],
       "groupName": "python non-major",
       "automerge": true
+    },
+    {
+      "description": "Python toolchain: the Python version in workflows, .python-version and the Python images move together in one PR, and wait for a human",
+      "matchDepNames": ["python"],
+      "groupName": "python toolchain",
+      "separateMajorMinor": false,
+      "automerge": false
     }
   ]
 }
