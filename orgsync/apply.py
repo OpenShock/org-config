@@ -127,6 +127,14 @@ def apply(repo: Repo, results: list[tuple[Check, Result]], direct: bool | None =
     committed to the default branch, the rest share the pull request.
     """
     log = []
+    # API changes come first: a ruleset may have to let the App past before it commits to the default branch.
+    for check, result in results:
+        for change in result.api:
+            try:
+                gh.api(change.endpoint, change.method, change.body)
+                log.append(f'[{check.name}] done: {change.summary}')
+            except gh.GhError as e:
+                log.append(f'FAILED [{check.name}] {change.summary}: {e.message}')
     committed = [(c, r) for c, r in results if (c.direct if direct is None else direct)]
     proposed = [(c, r) for c, r in results if (c, r) not in committed]
     # The direct commit comes first, so the pull request is built on top of it.
@@ -144,11 +152,4 @@ def apply(repo: Repo, results: list[tuple[Check, Result]], direct: bool | None =
             elif as_commit:
                 hint = ' (if the default branch does not take direct commits, apply with --pr)'
             log.append(f'FAILED to commit files: {e.message}{hint}')
-    for check, result in results:
-        for change in result.api:
-            try:
-                gh.api(change.endpoint, change.method, change.body)
-                log.append(f'[{check.name}] done: {change.summary}')
-            except gh.GhError as e:
-                log.append(f'FAILED [{check.name}] {change.summary}: {e.message}')
     return log

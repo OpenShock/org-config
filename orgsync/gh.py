@@ -112,6 +112,7 @@ def current_login() -> str | None:
     try:
         return api('user')['login']
     except GhError as e:
-        if e.status == 403:
+        # What GitHub answers an installation token. Any other 403, a rate limit for one, is not proof of an App.
+        if e.status == 403 and 'Resource not accessible by integration' in e.message:
             return None
         raise

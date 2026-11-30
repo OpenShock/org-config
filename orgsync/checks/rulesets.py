@@ -44,12 +44,24 @@ def normalize(ruleset: dict, like: dict | None = None) -> dict:
 BLOCKS_COMMITS = {'pull_request', 'update', 'required_status_checks', 'required_deployments', 'merge_queue'}
 
 
+def _ref_pattern(pattern: str) -> re.Pattern:
+    """A ref_name pattern as GitHub matches it: `*` stays within one path segment, `**` crosses them."""
+    parts = re.split(r'(\*\*|\*|\?)', pattern)
+    wild = {'**': '.*', '*': '[^/]*', '?': '[^/]'}
+    return re.compile(''.join(wild.get(part) or re.escape(part) for part in parts))
+
+
+def _matches_default(patterns: list[str], repo: Repo) -> bool:
+    ref = f'refs/heads/{repo.default_branch}'
+    return any(p in ('~ALL', '~DEFAULT_BRANCH') or _ref_pattern(p).fullmatch(ref) for p in patterns)
+
+
 def blocks_default_branch(ruleset: dict, repo: Repo) -> bool:
     """Whether a ruleset stops a direct commit to the repo's default branch."""
     if ruleset.get('target', 'branch') != 'branch' or ruleset.get('enforcement', 'active') != 'active':
         return False
-    include = ((ruleset.get('conditions') or {}).get('ref_name') or {}).get('include', [])
-    if not {'~ALL', '~DEFAULT_BRANCH', f'refs/heads/{repo.default_branch}'} & set(include):
+    ref_name = (ruleset.get('conditions') or {}).get('ref_name') or {}
+    if not _matches_default(ref_name.get('include', []), repo) or _matches_default(ref_name.get('exclude', []), repo):
         return False
     return any(rule['type'] in BLOCKS_COMMITS for rule in ruleset.get('rules', []))
 
