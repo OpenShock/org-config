@@ -14,6 +14,11 @@
       "matchPackageNames": ["prettier", "prettier-plugin-*"],
       "groupName": "prettier",
       "automerge": false
+    },
+    {
+      "description": "Wrangler, the Cloudflare adapter and Cloudflare's packages pin each other as peers, so a bump to one alone fails install. They move together in one PR",
+      "matchPackageNames": ["wrangler", "miniflare", "@cloudflare/**", "@sveltejs/adapter-cloudflare"],
+      "groupName": "cloudflare"
     }
   ]
 }
