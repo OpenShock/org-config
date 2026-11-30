@@ -19,7 +19,7 @@ python -m orgsync apply                     # renovate.json committed directly, 
 python -m orgsync apply --direct            # commit every file change to default branches
 python -m orgsync apply --pr                # open PRs for every file change, renovate.json included
 python -m orgsync apply --check branches    # delete orphaned branches
-python -m orgsync apply --check renovate    # only renovate.json, what the sync-direct workflow runs
+python -m orgsync apply --check renovate    # only renovate.json
 ```
 
 `plan` exits with 1 when there is drift, so it can run on a schedule.
@@ -94,21 +94,11 @@ Nothing is lost silently, though.
 Whatever the file in the repo decides that the rendered one does not, a rule, a setting or an `extends` entry, is named in the plan and in the pull request.
 So run `plan` first, and move what was changed in a repo to `renovate/repos/<Repo>.json` if it should stay.
 
-`renovate.json` is committed straight to the default branch, so a change here reaches a repo on the next `apply`.
+`renovate.json` is committed straight to the default branch, so a change here reaches a repo on the next `apply`, which the [`sync` workflow](#automatic-sync) runs as soon as it lands on `master`.
 With `--pr` it goes into the sync pull request like every other file.
 
 Renovate opens a pull request for every update and merges minor, patch and digest updates itself once CI passes.
 Major updates always wait for a human.
-
-The `sync-direct` workflow runs that `apply` whenever `renovate/` or `org.toml` changes on `master`.
-It runs as a GitHub App, which needs:
-
-| Where | What |
-| --- | --- |
-| The app | Repository permission Contents: read and write, installed on all repos |
-| `org-config` variable `ORG_SYNC_APP_CLIENT_ID` | The app's client ID |
-| `org-config` secret `ORG_SYNC_APP_PRIVATE_KEY` | A private key of the app |
-| `org.toml`, `direct_commit_app` | The app's numeric id, so the rulesets let it commit to default branches |
 
 ### actions
 
@@ -157,6 +147,25 @@ A branch is a candidate only if its name starts with one of the configured prefi
 | Unmerged work, recent | kept |
 
 The plan prints the commit each branch pointed at, so a deleted branch can be recreated.
+
+## Automatic sync
+
+The `sync` workflow runs `apply` for every check except `branches`:
+whenever `org.toml`, `orgsync/`, `renovate/`, `rulesets/` or `templates/` changes on `master`, once a day to undo changes made by hand in a repo, and on demand.
+So `renovate.json` is committed to default branches, every other file change opens or updates the `chore/org-sync` pull request, and rulesets and settings are changed through the API.
+Notes are left in the run's log, and the run fails when any change could not be applied.
+Branch deletion stays manual, with `--check branches`.
+
+It runs as a GitHub App, which needs:
+
+| Where | What |
+| --- | --- |
+| The app | Repository permissions, installed on all repos: Contents, Pull requests, Workflows and Administration, all read and write |
+| `org-config` variable `ORG_SYNC_APP_CLIENT_ID` | The app's client ID |
+| `org-config` secret `ORG_SYNC_APP_PRIVATE_KEY` | A private key of the app |
+| `org.toml`, `direct_commit_app` | The app's numeric id, so the rulesets let it commit to default branches |
+
+Workflows is needed for the `actions` check, which rewrites workflow files, and Administration for rulesets and settings.
 
 ## What this does not do
 

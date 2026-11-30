@@ -139,7 +139,8 @@ def apply(repo: Repo, results: list[tuple[Check, Result]], direct: bool | None =
         except gh.GhError as e:
             hint = ''
             if 'correct permissions' in e.message and any(p.startswith('.github/workflows/') for p in files):
-                hint = ' (workflow files need the workflow scope: `gh auth refresh -h github.com -s workflow`)'
+                hint = (' (workflow files need the Workflows permission on a GitHub App, or the workflow scope:'
+                        ' `gh auth refresh -h github.com -s workflow`)')
             elif as_commit:
                 hint = ' (if the default branch does not take direct commits, apply with --pr)'
             log.append(f'FAILED to commit files: {e.message}{hint}')

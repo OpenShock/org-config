@@ -1,19 +1,28 @@
-name: sync-direct
+name: sync
 
-# Commits the renovate.json rendered from renovate/ straight to every repo that already uses Renovate.
+# Applies the desired state to every repo in the org: renovate.json straight to default branches,
+# every other file change as the chore/org-sync pull request, rulesets and settings through the API.
+# Destructive checks (branch deletion) are held back, they only run when named with --check.
 on:
   push:
     branches: [master]
     paths:
       - org.toml
+      - orgsync/**
       - renovate/**
+      - rulesets/**
+      - templates/**
+      - .github/workflows/sync.yml
+  # Puts back whatever was changed by hand in a repo since the last run.
+  schedule:
+    - cron: '17 4 * * *'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: sync-direct
+  group: sync
   cancel-in-progress: false
 
 jobs:
@@ -38,6 +47,6 @@ jobs:
           private-key: ${{ secrets.ORG_SYNC_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
 
-      - run: python -m orgsync apply --check renovate --yes
+      - run: python -m orgsync apply --yes
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
