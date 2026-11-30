@@ -1,7 +1,7 @@
 name: sync
 
-# Applies the desired state to every repo in the org: renovate.json straight to default branches,
-# every other file change as the chore/org-sync pull request, rulesets and settings through the API.
+# Applies the desired state to every repo in the org: file changes committed straight to default branches,
+# rulesets, settings and team access through the API. It never opens a pull request.
 # Destructive checks (branch deletion) are held back, they only run when named with --check.
 on:
   push:

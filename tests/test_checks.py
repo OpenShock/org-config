@@ -379,109 +379,29 @@ visibility = "public"
         self.assertFalse(self.plan(Repo('Org', 'App', 'main', 'abc', True), []).drift)
 
 
-class OpenPullRequest(unittest.TestCase):
-    """The PR branch is always rebuilt as the default branch plus one commit with the whole plan."""
-
-    FILES = {'CODEOWNERS': 'owners'}
-
-    def deliver(self, branch: dict | None, pr: bool = True, behind: int = 0, force_allowed: bool = True):
-        """`branch` maps the files the PR branch changes to their content there, None when there is no branch."""
-        repo = Repo('Org', 'App', 'main', 'abc', False)
-        calls, commits = [], []
-
-        def api(path, method='GET', body=None, paginate=False):
-            calls.append((method, path.removeprefix('repos/Org/App/'), body.get('sha') if body else None))
-            if '/pulls?' in path:
-                return [{'number': 7, 'html_url': 'old-pr'}] if pr else []
-            if method == 'GET' and '/git/ref/heads/' in path:
-                if path.endswith('-staging') or branch is None:
-                    raise gh.GhError(404, 'Not Found')
-                return {'object': {'sha': 'branch-head'}}
-            if '/compare/' in path:
-                return {'behind_by': behind, 'files': [{'filename': name} for name in branch]}
-            if method == 'PATCH' and '/git/refs/' in path and not force_allowed:
-                raise gh.GhError(422, 'Cannot force-push to this branch')
-            return {'html_url': 'new-pr'}
-
-        def commit(repo, name, head, files, title, body):
-            commits.append((name, head, files))
-            return {'oid': 'new-commit', 'url': 'commit-url'}
-
-        with mock.patch.object(gh, 'api', api), mock.patch.object(apply, '_commit', commit), \
-                mock.patch.object(apply, 'read_at', lambda slug, path, ref: (branch or {}).get(path)):
-            line = apply.deliver_files(repo, self.FILES, 'body', direct=False)
-        writes = [(method, path, sha) for method, path, sha in calls if method != 'GET']
-        return line, commits, writes
-
-    def test_first_run_opens_a_pr(self):
-        line, commits, writes = self.deliver(None, pr=False)
-        self.assertEqual(commits, [(apply.STAGING, 'abc', self.FILES)])
-        self.assertEqual(writes, [
-            ('POST', 'git/refs', 'abc'),
-            ('POST', 'git/refs', 'new-commit'),
-            ('DELETE', 'git/refs/heads/chore/org-sync-staging', None),
-            ('POST', 'pulls', None),
-        ])
-        self.assertEqual(line, 'opened new-pr')
-
-    def test_up_to_date_pr_is_left_alone(self):
-        line, commits, writes = self.deliver({'CODEOWNERS': 'owners'})
-        self.assertEqual((line, commits, writes), ('already proposed in old-pr', [], []))
-
-    def test_pr_is_rebuilt_when_it_proposes_something_else_or_fell_behind(self):
-        for branch, behind in (({'CODEOWNERS': 'owners', 'SECURITY.md': 'stub'}, 0), ({'CODEOWNERS': 'old'}, 0), ({'CODEOWNERS': 'owners'}, 2)):
-            line, commits, writes = self.deliver(branch, behind=behind)
-            # One commit on top of the default branch, and the PR's branch is moved to it.
-            self.assertEqual(commits, [(apply.STAGING, 'abc', self.FILES)])
-            self.assertEqual(writes, [
-                ('POST', 'git/refs', 'abc'),
-                ('PATCH', 'git/refs/heads/chore/org-sync', 'new-commit'),
-                ('DELETE', 'git/refs/heads/chore/org-sync-staging', None),
-                ('PATCH', 'pulls/7', None),
-            ])
-            self.assertEqual(line, 'updated old-pr')
-
-    def test_branch_is_replaced_where_force_pushes_are_forbidden(self):
-        line, _, writes = self.deliver({'CODEOWNERS': 'old'}, force_allowed=False)
-        self.assertEqual(writes[2:], [
-            ('DELETE', 'git/refs/heads/chore/org-sync', None),
-            ('POST', 'git/refs', 'new-commit'),
-            ('DELETE', 'git/refs/heads/chore/org-sync-staging', None),
-            ('POST', 'pulls', None),
-        ])
-        self.assertEqual(line, 'opened new-pr')
-
-    def test_leftover_branch_without_a_pr_is_replaced(self):
-        line, _, writes = self.deliver({'CODEOWNERS': 'old'}, pr=False)
-        self.assertEqual([w[:2] for w in writes][1:3], [('DELETE', 'git/refs/heads/chore/org-sync'), ('POST', 'git/refs')])
-        self.assertEqual(line, 'opened new-pr')
-
-
 class Delivery(unittest.TestCase):
 
-    def deliver(self, direct):
+    def test_every_check_shares_one_commit_on_the_default_branch_and_nothing_else_is_written(self):
         repo = Repo('Org', 'App', 'main', 'abc', False)
         results = [(BY_NAME['files'], Result(files={'CODEOWNERS': 'x'})), (BY_NAME['renovate'], Result(files={'renovate.json': '{}'}))]
-        calls = []
-        with mock.patch.object(apply, 'deliver_files', lambda repo, files, body, as_commit: calls.append((sorted(files), as_commit)) or 'ok'):
-            apply.apply(repo, results, direct)
-        return calls
+        calls, commits = [], []
 
-    def test_renovate_is_committed_directly_and_the_rest_is_proposed(self):
-        self.assertEqual(self.deliver(None), [(['renovate.json'], True), (['CODEOWNERS'], False)])
+        def commit(repo, branch, head, files, title, body):
+            commits.append((branch, head, sorted(files)))
+            return {'oid': 'new', 'url': 'commit-url'}
 
-    def test_flags_decide_for_every_check(self):
-        self.assertEqual(self.deliver(True), [(['CODEOWNERS', 'renovate.json'], True)])
-        self.assertEqual(self.deliver(False), [(['CODEOWNERS', 'renovate.json'], False)])
+        with mock.patch.object(apply, '_commit', commit), mock.patch.object(gh, 'api', lambda *a, **k: calls.append(a)):
+            log = apply.apply(repo, results)
+        self.assertEqual(commits, [('main', 'abc', ['CODEOWNERS', 'renovate.json'])])
+        self.assertEqual((calls, log, repo.head_oid), ([], ['committed to main: commit-url'], 'new'))
 
-
-    def test_api_changes_come_before_the_direct_commit(self):
+    def test_api_changes_come_before_the_commit(self):
         from orgsync.model import ApiChange
         repo = Repo('Org', 'App', 'main', 'abc', False)
         results = [(BY_NAME['renovate'], Result(files={'renovate.json': '{}'})),
                    (BY_NAME['rulesets'], Result(api=[ApiChange('update ruleset', 'PUT', 'repos/Org/App/rulesets/1', {})]))]
         calls = []
-        with mock.patch.object(apply, 'deliver_files', lambda repo, files, body, as_commit: calls.append('commit') or 'ok'), \
+        with mock.patch.object(apply, 'deliver_files', lambda repo, files, body: calls.append('commit') or 'ok'), \
                 mock.patch.object(gh, 'api', lambda *a, **k: calls.append('api')):
             apply.apply(repo, results)
         self.assertEqual(calls, ['api', 'commit'])

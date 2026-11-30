@@ -15,9 +15,7 @@ python -m orgsync plan                      # read-only: show all drift
 python -m orgsync plan --diff --only API    # with file diffs, one repo
 python -m orgsync plan --check rulesets     # one check
 
-python -m orgsync apply                     # renovate.json committed directly, one PR per repo for the rest, plus settings and rulesets
-python -m orgsync apply --direct            # commit every file change to default branches
-python -m orgsync apply --pr                # open PRs for every file change, renovate.json included
+python -m orgsync apply                     # one commit per repo on its default branch, plus settings and rulesets
 python -m orgsync apply --check branches    # delete orphaned branches
 python -m orgsync apply --check renovate    # only renovate.json
 ```
@@ -41,21 +39,17 @@ All of them are configured in [`org.toml`](org.toml).
 | Check | Keeps even | How it is applied |
 | --- | --- | --- |
 | `teams` | Teams keep at least the access `org.toml` gives them, so a team named in `CODEOWNERS` counts | API |
-| `files` | Managed files such as `CODEOWNERS`, filled in from `templates/` | PR |
-| `renovate` | An existing `renovate.json` is the one rendered from `renovate/` | Commit to the default branch, PR with `--pr` |
-| `community` | Rules about community files: required, forbidden, must contain, must not contain; issue template security link | Notes, PR for a missing issue template `config.yml` |
-| `actions` | An allowlist of actions, and banned actions | Notes, PR for a rewritten banned action |
-| `msbuild` | Selected properties in `Directory.Build.props` | PR |
+| `files` | Managed files such as `CODEOWNERS`, filled in from `templates/` | Commit |
+| `renovate` | An existing `renovate.json` is the one rendered from `renovate/` | Commit |
+| `community` | Rules about community files: required, forbidden, must contain, must not contain; issue template security link | Notes, commit for a missing issue template `config.yml` |
+| `actions` | An allowlist of actions, and banned actions | Notes, commit for a rewritten banned action |
+| `msbuild` | Selected properties in `Directory.Build.props` | Commit |
 | `rulesets` | Repository rulesets, shared ones and per-repo ones | API |
 | `settings` | Merge policy and security features | API |
 | `branches` | Deletes orphaned `feat/`, `fix/`, `chore/`, ... branches | API, only with `--check branches` |
 
-All other file changes for a repo arrive together: one commit on the `chore/org-sync` branch and one PR per repo, with the description grouped by check.
-Running `apply` again while that PR is open updates it instead of opening a second one.
-The branch is rebuilt every time: the default branch as it is now, plus one commit with every planned change.
-So the PR never conflicts or falls behind, and never keeps something an earlier run proposed that is no longer planned.
-The branch belongs to the tool, changes pushed to it by hand are lost.
-Where a ruleset forbids force-pushes the branch is replaced instead, which closes the old PR and opens a new one.
+All file changes for a repo arrive together as one commit on its default branch, with the message grouped by check.
+org-sync never opens a pull request and never creates a branch.
 
 Lines starting with `!` in the plan are notes: things the tool noticed but will not change on its own.
 
@@ -94,11 +88,10 @@ Renovate is never added to a repo: only an existing `renovate.json` is replaced.
 
 A change is made here, never in the repo: the next sync replaces the file as a whole.
 Nothing is lost silently, though.
-Whatever the file in the repo decides that the rendered one does not, a rule, a setting or an `extends` entry, is named in the plan and in the pull request.
+Whatever the file in the repo decides that the rendered one does not, a rule, a setting or an `extends` entry, is named in the plan and in the commit message.
 So run `plan` first, and move what was changed in a repo to `renovate/repos/<Repo>.json` if it should stay.
 
-`renovate.json` is committed straight to the default branch, so a change here reaches a repo on the next `apply`, which the [`sync` workflow](#automatic-sync) runs as soon as it lands on `master`.
-With `--pr` it goes into the sync pull request like every other file.
+A change here reaches a repo on the next `apply`, which the [`sync` workflow](#automatic-sync) runs as soon as it lands on `master`.
 
 Renovate opens a pull request for every update and merges minor, patch and digest updates itself once CI passes.
 Major updates always wait for a human.
@@ -155,7 +148,7 @@ The plan prints the commit each branch pointed at, so a deleted branch can be re
 
 The `sync` workflow runs `apply` for every check except `branches`:
 whenever `org.toml`, `orgsync/`, `renovate/`, `rulesets/` or `templates/` changes on `master`, once a day to undo changes made by hand in a repo, and on demand.
-So `renovate.json` is committed to default branches, every other file change opens or updates the `chore/org-sync` pull request, and rulesets and settings are changed through the API.
+So file changes are committed to default branches, and rulesets, settings and team access are changed through the API.
 Notes are left in the run's log, and the run fails when any change could not be applied.
 Branch deletion stays manual, with `--check branches`.
 

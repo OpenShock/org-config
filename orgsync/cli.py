@@ -102,9 +102,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--skip', nargs='+', default=[], metavar='REPO', help='leave these repos out')
     parser.add_argument('--check', nargs='+', default=[], choices=list(BY_NAME), help='run only these checks')
     parser.add_argument('--diff', action='store_true', help='show file diffs in the plan')
-    how = parser.add_mutually_exclusive_group()
-    how.add_argument('--direct', action='store_true', help='commit every file change to the default branch')
-    how.add_argument('--pr', action='store_true', help='open a pull request for every file change, also those committed directly by default')
     parser.add_argument('--yes', action='store_true', help='apply without asking')
     parser.add_argument('--jobs', type=int, default=8)
     args = parser.parse_args(argv)
@@ -150,11 +147,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f'gh is logged in as {login}, expected {cfg.bot_account}: run `gh auth switch -u {cfg.bot_account}` first')
         return 2
     if not args.yes:
-        straight = ', '.join(c.name for c in checks if c.direct)
-        mode = ('one direct commit per repo' if args.direct else 'one pull request per repo' if args.pr or not straight
-                else f'{straight} committed to the default branch, the rest as one pull request per repo')
         try:
-            answer = input(f'apply to {len(todo)} repo(s) as {login}, file changes as {mode}? [y/N] ')
+            answer = input(f'apply to {len(todo)} repo(s) as {login}, file changes committed to default branches? [y/N] ')
         except EOFError:
             print('\nnothing to answer the question, pass --yes to apply without asking')
             return 2
@@ -164,7 +158,7 @@ def main(argv: list[str] | None = None) -> int:
 
     failed = False
     for repo, results in todo:
-        for line in apply(repo, results, True if args.direct else False if args.pr else None):
+        for line in apply(repo, results):
             failed |= line.startswith('FAILED')
             print(f'{repo.name}: {line}')
     return 1 if failed else 0

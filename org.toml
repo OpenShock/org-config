@@ -144,7 +144,7 @@ pattern = "(secur|vulnerab).*admin@openshock\\.org|admin@openshock\\.org.*(secur
 reason = "inherited from the .github repo"
 exclude = [".github"]
 files = ["(\\.github/|docs/)?(CODE_OF_CONDUCT|SUPPORT)\\.md", "\\.github/VULNERABILITY_REPORT\\.ya?ml"]
-# Removed through a PR, set to false to only report them.
+# Removed in the sync commit, set to false to only report them.
 delete = true
 
 # The security policy is inherited the same way, so a local copy would replace the whole org policy.

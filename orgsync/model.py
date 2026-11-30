@@ -20,7 +20,7 @@ class Result:
     """What one check wants to change in one repo."""
     files: dict[str, str | None] = field(default_factory=dict)  # path -> new content, None deletes
     api: list[ApiChange] = field(default_factory=list)
-    details: list[str] = field(default_factory=list)  # explains the changes, ends up in the PR body
+    details: list[str] = field(default_factory=list)  # explains the changes, ends up in the commit message
     notes: list[str] = field(default_factory=list)  # needs a human, nothing is changed
 
     @property

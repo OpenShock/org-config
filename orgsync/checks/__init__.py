@@ -9,7 +9,6 @@ from . import actions, branches, community, files, msbuild, renovate, rulesets, 
 class Check:
     name: str
     destructive: bool = False  # only applied when named explicitly with --check
-    direct: bool = False  # its file changes are committed to the default branch unless --pr is given
 
 
 # Team access comes first so the CODEOWNERS that names a team is valid from its first commit.
@@ -17,7 +16,7 @@ class Check:
 CHECKS = [
     Check('teams'),
     Check('files'),
-    Check('renovate', direct=True),
+    Check('renovate'),
     Check('community'),
     Check('actions'),
     Check('msbuild'),
