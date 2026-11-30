@@ -9,12 +9,13 @@ from . import actions, branches, community, files, msbuild, renovate, rulesets, 
 class Check:
     name: str
     destructive: bool = False  # only applied when named explicitly with --check
+    direct: bool = False  # its file changes are committed to the default branch unless --pr is given
 
 
 # Rulesets come before settings so long-lived branches are protected before merge behaviour changes.
 CHECKS = [
     Check('files'),
-    Check('renovate'),
+    Check('renovate', direct=True),
     Check('community'),
     Check('actions'),
     Check('msbuild'),

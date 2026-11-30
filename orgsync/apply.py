@@ -74,8 +74,10 @@ def _delete_branch(slug: str, branch: str) -> None:
 def deliver_files(repo: Repo, files: dict[str, str | None], body: str, direct: bool) -> str:
     """Commits all file changes for a repo as one commit and returns a line describing what happened."""
     if direct:
-        url = _commit(repo, repo.default_branch, repo.head_oid, files, TITLE, body)['url']
-        return f'committed to {repo.default_branch}: {url}'
+        commit = _commit(repo, repo.default_branch, repo.head_oid, files, TITLE, body)
+        # Whatever is delivered after this builds on the new commit.
+        repo.head_oid = commit['oid']
+        return f'committed to {repo.default_branch}: {commit["url"]}'
 
     open_prs = gh.api(f'repos/{repo.slug}/pulls?state=open&head={repo.org}:{quote(BRANCH)}')
     exists = _ref(repo.slug, BRANCH) is not None
@@ -118,17 +120,28 @@ def deliver_files(repo: Repo, files: dict[str, str | None], body: str, direct: b
     return f'opened {pr["html_url"]}'
 
 
-def apply(repo: Repo, results: list[tuple[Check, Result]], direct: bool) -> list[str]:
-    """Applies everything planned for one repo, returning a line per action taken or failed."""
+def apply(repo: Repo, results: list[tuple[Check, Result]], direct: bool | None = None) -> list[str]:
+    """Applies everything planned for one repo, returning a line per action taken or failed.
+
+    `direct` decides for every check when given. Left out, each check goes its own way: a direct one is
+    committed to the default branch, the rest share the pull request.
+    """
     log = []
-    files, body = merge(results)
-    if files:
+    committed = [(c, r) for c, r in results if (c.direct if direct is None else direct)]
+    proposed = [(c, r) for c, r in results if (c, r) not in committed]
+    # The direct commit comes first, so the pull request is built on top of it.
+    for part, as_commit in ((committed, True), (proposed, False)):
+        files, body = merge(part)
+        if not files:
+            continue
         try:
-            log.append(deliver_files(repo, files, body, direct))
+            log.append(deliver_files(repo, files, body, as_commit))
         except gh.GhError as e:
             hint = ''
             if 'correct permissions' in e.message and any(p.startswith('.github/workflows/') for p in files):
                 hint = ' (workflow files need the workflow scope: `gh auth refresh -h github.com -s workflow`)'
+            elif as_commit:
+                hint = ' (if the default branch does not take direct commits, apply with --pr)'
             log.append(f'FAILED to commit files: {e.message}{hint}')
     for check, result in results:
         for change in result.api:

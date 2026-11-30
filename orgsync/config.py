@@ -37,8 +37,13 @@ class Config:
             for child in sorted(self.path('rulesets/repos').glob('*'))
             if child.is_dir() and child.name.lower() not in known
         ]
-        handover = self.section('renovate').get('handover', 'renovate/handover')
-        problems += [f'{handover}/{f.name}' for f in sorted(self.path(handover).glob('*.json')) if f.stem.lower() not in known]
+        own = self.section('renovate').get('repos', 'renovate/repos')
+        problems += [f'{own}/{f.name}' for f in sorted(self.path(own).glob('*.json')) if f.stem.lower() not in known]
+        rules = self.path(self.section('renovate').get('rules', 'renovate/rules'))
+        for name, used in self.section('renovate').get('uses', {}).items():
+            if name.lower() not in known:
+                problems.append(f'renovate.uses.{name}')
+            problems += [f'renovate.uses.{name}: no rule file {rule}.json' for rule in used if not (rules / f'{rule}.json').is_file()]
         for rule in self.section('rulesets').get('managed', []):
             problems += [f'extra_bypass.{name} for {rule["file"]}' for name in rule.get('extra_bypass', {}) if name.lower() not in known]
         for rule in self.section('files').get('managed', []):

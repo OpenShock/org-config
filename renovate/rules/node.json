@@ -1,0 +1,22 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "For repos that pin Node or pnpm in more than one place",
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "The pnpm version a Dockerfile installs, pinned as a build argument",
+      "managerFilePatterns": ["/(^|/)Dockerfile[^/]*$/"],
+      "matchStrings": ["ARG PNPM_VERSION=(?<currentValue>\\S+)"],
+      "depNameTemplate": "pnpm",
+      "datasourceTemplate": "npm"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Node, pnpm and the Node base image must move together, and wait for a human: Dockerfile, .nvmrc, package.json and the devcontainer",
+      "matchDepNames": ["node", "pnpm"],
+      "groupName": "node toolchain",
+      "automerge": false
+    }
+  ]
+}

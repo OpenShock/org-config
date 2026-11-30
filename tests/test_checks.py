@@ -8,7 +8,7 @@ from unittest import mock
 from orgsync import apply, gh
 from orgsync.checks import BY_NAME, actions, branches, community, files, msbuild, renovate, rulesets
 from orgsync.config import Config
-from orgsync.model import Repo
+from orgsync.model import Repo, Result
 
 NOW = datetime.datetime(2026, 11, 13, tzinfo=datetime.UTC)
 
@@ -214,14 +214,18 @@ class RulesetFiles(unittest.TestCase):
         self.assertEqual(cfg.unknown_repos(['Other', 'Gone']), ['rulesets/repos/Lib', 'extra_bypass.app for rulesets/shared/reviews.json'])
 
 
-RENOVATE_TOML = '''
+RENOVATE_TOML = """
 [renovate]
-source = "local>{org}/org-config//"
-presets = ["renovate/default.json", "renovate/automerge.json"]
-'''
-SHARED = ['local>Org/org-config//renovate/default', 'local>Org/org-config//renovate/automerge']
+shared = "renovate/shared.json"
+
+[renovate.uses]
+app = ["npm"]
+"""
+ACTIONS = {'matchManagers': ['github-actions'], 'groupName': 'github-actions'}
 GROUP = {'description': 'One PR', 'matchManagers': ['npm'], 'groupName': 'npm non-major'}
+MERGE = {'matchManagers': ['npm'], 'automerge': True}
 OWN = {'description': 'Patched by hand', 'matchPackageNames': ['left-pad'], 'automerge': False}
+LEGACY = ['local>Org/org-config//renovate/default', 'local>Org/org-config//renovate/automerge']
 
 
 class Renovate(unittest.TestCase):
@@ -230,12 +234,14 @@ class Renovate(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.cfg = make_config(pathlib.Path(tmp.name), RENOVATE_TOML, {
-            'renovate/default.json': {'extends': ['config:recommended'], 'minimumReleaseAge': '3 days', 'packageRules': [GROUP]},
-            'renovate/automerge.json': {'automergeType': 'pr'},
+            'renovate/shared.json': {'description': 'shared', 'extends': ['config:recommended'], 'schedule': ['weekly'], 'packageRules': [ACTIONS]},
+            'renovate/rules/npm.json': {'extends': ['config:recommended', ':automergePr'], 'packageRules': [GROUP, MERGE]},
+            'renovate/repos/app.json': {'schedule': ['daily'], 'customManagers': [{'customType': 'regex'}], 'packageRules': [OWN]},
         })
+        self.repo = Repo('Org', 'App', 'main', 'abc', False)
 
-    def plan(self, content: object | None):
-        repo = Repo('Org', 'App', 'main', 'abc', False)
+    def plan(self, content: object | None, name: str = 'App'):
+        repo = Repo('Org', name, 'main', 'abc', False)
         if content is not None:
             text = content if isinstance(content, str) else json.dumps(content)
             repo.tree, repo._files = ['renovate.json'], {'renovate.json': text}
@@ -244,52 +250,57 @@ class Renovate(unittest.TestCase):
     def test_never_added_to_a_repo_without_it(self):
         self.assertFalse(self.plan(None).drift)
 
-    def test_file_that_extends_the_presets_is_left_alone(self):
-        result = self.plan({'extends': [*SHARED, 'config:recommended'], 'minimumReleaseAge': '3 days', 'packageRules': [GROUP, OWN]})
-        self.assertEqual((result.files, result.notes), ({}, []))
+    def test_layers_are_joined_in_order_and_the_repo_comes_last(self):
+        rendered = renovate.render(self.repo, self.cfg)
+        self.assertEqual(list(rendered), ['$schema', 'description', 'extends', 'schedule', 'customManagers', 'packageRules'])
+        self.assertEqual(rendered['extends'], ['config:recommended', ':automergePr'])
+        self.assertEqual(rendered['schedule'], ['daily'])
+        self.assertEqual(rendered['packageRules'], [ACTIONS, GROUP, MERGE, OWN])
+        self.assertNotIn('local>', json.dumps(rendered))
 
-    def test_presets_are_added_and_what_they_provide_is_dropped(self):
-        result = self.plan({
-            '$schema': 'x',
-            'extends': ['config:recommended', ':dependencyDashboard'],
-            'minimumReleaseAge': '3 days',
-            'timezone': 'Europe/Oslo',
-            'packageRules': [{**GROUP, 'description': 'worded differently'}, OWN],
-        })
-        self.assertEqual(json.loads(result.files['renovate.json']), {
-            '$schema': 'x',
-            'extends': [*SHARED, ':dependencyDashboard'],
-            'timezone': 'Europe/Oslo',
-            'packageRules': [OWN],
-        })
+    def test_repo_that_is_not_listed_gets_only_the_shared_layer(self):
+        rendered = renovate.render(Repo('Org', 'Other', 'main', 'abc', False), self.cfg)
+        self.assertEqual((rendered['extends'], rendered['schedule'], rendered['packageRules']), (['config:recommended'], ['weekly'], [ACTIONS]))
+        self.assertNotIn('customManagers', rendered)
 
-    def test_nothing_of_its_own_leaves_only_the_presets(self):
-        result = self.plan({'$schema': 'x', 'minimumReleaseAge': '3 days', 'packageRules': [GROUP]})
-        self.assertEqual(result.files['renovate.json'], '{\n  "$schema": "x",\n  "extends": ' + json.dumps(SHARED) + '\n}\n')
+    def test_rendered_file_is_left_alone_however_it_is_formatted(self):
+        rendered = renovate.render(self.repo, self.cfg)
+        self.assertEqual(self.plan(json.dumps(rendered, indent=8)).files, {})
 
-    def test_handed_over_rule_is_added_or_updates_the_matching_one(self):
-        handed = {'matchPackageNames': ['left-pad'], 'groupName': None, 'automerge': False}
-        (self.cfg.root / 'renovate/handover').mkdir()
-        (self.cfg.root / 'renovate/handover/app.json').write_text(json.dumps({'packageRules': [handed]}), encoding='utf-8')
-        result = self.plan({'extends': SHARED})
-        self.assertEqual(json.loads(result.files['renovate.json']), {'extends': SHARED, 'packageRules': [handed]})
-        result = self.plan({'extends': SHARED, 'packageRules': [{'description': 'mine', 'matchPackageNames': ['left-pad'], 'groupName': None}]})
-        self.assertEqual(json.loads(result.files['renovate.json'])['packageRules'], [{'description': 'mine', **handed}])
-        self.assertFalse(self.plan({'extends': SHARED, 'packageRules': [{'description': 'mine', **handed}]}).drift)
-        self.assertEqual(self.cfg.unknown_repos(['Other']), ['renovate/handover/app.json'])
+    def test_other_file_is_replaced_and_what_it_loses_is_named(self):
+        gone = {'description': 'Only here', 'matchPackageNames': ['is-odd'], 'enabled': False}
+        result = self.plan({'extends': ['config:recommended', ':dependencyDashboard', *LEGACY], 'timezone': 'Europe/Oslo', 'packageRules': [OWN, gone]})
+        self.assertEqual(json.loads(result.files['renovate.json']), renovate.render(self.repo, self.cfg))
+        dropped = [d for d in result.details if 'drops' in d]
+        self.assertEqual(len(dropped), 3)
+        self.assertIn(':dependencyDashboard', dropped[0])
+        self.assertIn('setting `timezone`', dropped[1])
+        self.assertIn('rule "Only here"', dropped[2])
+        self.assertIn('renovate/repos/App.json', dropped[2])
 
-    def test_handed_over_settings_are_set_before_the_rules(self):
-        (self.cfg.root / 'renovate/handover').mkdir()
-        (self.cfg.root / 'renovate/handover/app.json').write_text(json.dumps({'cloneSubmodules': True, 'schedule': ['daily']}), encoding='utf-8')
-        result = self.plan({'extends': SHARED, 'schedule': ['weekly'], 'packageRules': [OWN]})
-        self.assertEqual(list(json.loads(result.files['renovate.json']).items()), [
-            ('extends', SHARED), ('schedule', ['daily']), ('cloneSubmodules', True), ('packageRules', [OWN]),
-        ])
-        self.assertFalse(self.plan({'extends': SHARED, 'schedule': ['daily'], 'cloneSubmodules': True}).drift)
+    def test_generated_file_follows_a_change_in_the_rules(self):
+        stale = renovate.render(self.repo, self.cfg)
+        (self.cfg.root / 'renovate/repos/app.json').write_text(json.dumps({'packageRules': [OWN]}), encoding='utf-8')
+        result = self.plan(stale)
+        self.assertEqual(json.loads(result.files['renovate.json'])['schedule'], ['weekly'])
+        self.assertEqual([d for d in result.details if 'drops' in d and 'schedule' in d], result.details[1:2])
 
-    def test_unreadable_file_is_only_reported(self):
+    def test_file_edited_in_its_repo_is_overwritten_and_the_edit_is_named(self):
+        edited = renovate.render(self.repo, self.cfg)
+        edited['packageRules'] = [*edited['packageRules'], {'matchPackageNames': ['is-odd'], 'enabled': False}]
+        result = self.plan(edited)
+        self.assertEqual(json.loads(result.files['renovate.json']), renovate.render(self.repo, self.cfg))
+        self.assertEqual(len([d for d in result.details if 'is-odd' in d]), 1)
+
+    def test_unreadable_file_is_replaced(self):
         result = self.plan('{ // json5\n}')
-        self.assertEqual((result.files, len(result.notes)), ({}, 1))
+        self.assertEqual(json.loads(result.files['renovate.json']), renovate.render(self.repo, self.cfg))
+
+    def test_repo_files_must_name_a_repo(self):
+        self.assertEqual(self.cfg.unknown_repos(['APP']), [])
+        self.assertEqual(self.cfg.unknown_repos(['Other']), ['renovate/repos/app.json', 'renovate.uses.app'])
+        self.cfg.data['renovate']['uses']['app'] = ['npm', 'cargo']
+        self.assertEqual(self.cfg.unknown_repos(['App']), ['renovate.uses.app: no rule file cargo.json'])
 
 
 class ManagedFiles(unittest.TestCase):
@@ -395,6 +406,24 @@ class OpenPullRequest(unittest.TestCase):
         self.assertEqual(line, 'opened new-pr')
 
 
+class Delivery(unittest.TestCase):
+
+    def deliver(self, direct):
+        repo = Repo('Org', 'App', 'main', 'abc', False)
+        results = [(BY_NAME['files'], Result(files={'CODEOWNERS': 'x'})), (BY_NAME['renovate'], Result(files={'renovate.json': '{}'}))]
+        calls = []
+        with mock.patch.object(apply, 'deliver_files', lambda repo, files, body, as_commit: calls.append((sorted(files), as_commit)) or 'ok'):
+            apply.apply(repo, results, direct)
+        return calls
+
+    def test_renovate_is_committed_directly_and_the_rest_is_proposed(self):
+        self.assertEqual(self.deliver(None), [(['renovate.json'], True), (['CODEOWNERS'], False)])
+
+    def test_flags_decide_for_every_check(self):
+        self.assertEqual(self.deliver(True), [(['CODEOWNERS', 'renovate.json'], True)])
+        self.assertEqual(self.deliver(False), [(['CODEOWNERS', 'renovate.json'], False)])
+
+
 class Merge(unittest.TestCase):
 
     def test_one_change_set_per_repo(self):
@@ -420,6 +449,44 @@ class Community(unittest.TestCase):
         self.assertTrue(community.has_security_contact(community.CONTACT_LINK))
         self.assertFalse(community.has_security_contact('contact_links:\n  - name: x\n    url: https://discord.gg/x\n'))
         self.assertFalse(community.has_security_contact('blank_issues_enabled: false\n'))
+
+
+class ReadmeSections(unittest.TestCase):
+    SECURITY = ('## Security\n\nReport it privately.\n', [])
+    SPONSOR = ('## Sponsor\n\nSponsor us.\n', ['Support', 'Support development!'])
+    END = '## Security\n\nReport it privately.\n\n## Sponsor\n\nSponsor us.\n'
+
+    def end(self, text):
+        return community.with_sections(text, [self.SECURITY, self.SPONSOR])
+
+    def test_appended_when_missing(self):
+        self.assertEqual(self.end('# App\n\nText.\n\n'), '# App\n\nText.\n\n' + self.END)
+
+    def test_existing_ones_are_replaced_and_moved_to_the_end(self):
+        text = ('# App\n\n## Support development!\n\nOld.\n\n## Security\n\nOld words.\n\n### Details\n\nmore\n\n'
+                '## Supported devices\n\nA list.\n')
+        self.assertEqual(self.end(text), '# App\n\n## Supported devices\n\nA list.\n\n' + self.END)
+
+    def test_heading_match_ignores_case_and_code_fences(self):
+        text = '# App\n\n```md\n## Security\n```\n\n## SECURITY\n\nOld.\n'
+        self.assertEqual(self.end(text), '# App\n\n```md\n## Security\n```\n\n' + self.END)
+
+    def test_already_in_place_is_unchanged(self):
+        text = ('# App\n\n' + self.END).replace('\n', '\r\n')
+        self.assertEqual(self.end(text), text)
+
+    def test_policy_link_is_the_repo_own_file_where_it_has_one(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        cfg = make_config(pathlib.Path(tmp.name), '[[community.readme_sections]]\nsections = [{ template = "t.md" }]\n', {})
+        (cfg.root / 't.md').write_text('## Security\n\nSee the [{policy_name}]({policy}).\n', encoding='utf-8')
+        org = '[OpenShock security policy](https://github.com/Org/.github/blob/master/SECURITY.md)'
+        for tree, path, link in ((['README.md'], 'README.md', org),
+                                 (['README.md', 'SECURITY.md'], 'README.md', '[security policy](SECURITY.md)'),
+                                 (['profile/README.md', 'SECURITY.md'], 'profile/README.md', org)):
+            repo = Repo('Org', 'App', 'main', 'abc', False)
+            repo.tree, repo._files = tree, {path: '# App\n'}
+            self.assertIn(link, community.check(repo, cfg).files[path])
 
 
 class CommunityRules(unittest.TestCase):

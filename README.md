@@ -15,8 +15,9 @@ python -m orgsync plan                      # read-only: show all drift
 python -m orgsync plan --diff --only API    # with file diffs, one repo
 python -m orgsync plan --check rulesets     # one check
 
-python -m orgsync apply                     # one PR per repo, plus settings and rulesets
-python -m orgsync apply --direct            # commit to default branches instead of opening PRs
+python -m orgsync apply                     # renovate.json committed directly, one PR per repo for the rest, plus settings and rulesets
+python -m orgsync apply --direct            # commit every file change to default branches
+python -m orgsync apply --pr                # open PRs for every file change, renovate.json included
 python -m orgsync apply --check branches    # delete orphaned branches
 ```
 
@@ -39,7 +40,7 @@ All of them are configured in [`org.toml`](org.toml).
 | Check | Keeps even | How it is applied |
 | --- | --- | --- |
 | `files` | Managed files such as `CODEOWNERS`, filled in from `templates/` | PR |
-| `renovate` | An existing `renovate.json` extends the shared presets | PR |
+| `renovate` | An existing `renovate.json` is the one rendered from `renovate/` | Commit to the default branch, PR with `--pr` |
 | `community` | Rules about community files: required, forbidden, must contain, must not contain; issue template security link | Notes, PR for a missing issue template `config.yml` |
 | `actions` | An allowlist of actions, and banned actions | Notes, PR for a rewritten banned action |
 | `msbuild` | Selected properties in `Directory.Build.props` | PR |
@@ -47,7 +48,7 @@ All of them are configured in [`org.toml`](org.toml).
 | `settings` | Merge policy and security features | API |
 | `branches` | Deletes orphaned `feat/`, `fix/`, `chore/`, ... branches | API, only with `--check branches` |
 
-All file changes for a repo arrive together: one commit on the `chore/org-sync` branch and one PR per repo, with the description grouped by check.
+All other file changes for a repo arrive together: one commit on the `chore/org-sync` branch and one PR per repo, with the description grouped by check.
 Running `apply` again while that PR is open updates it instead of opening a second one.
 The branch is rebuilt every time: the default branch as it is now, plus one commit with every planned change.
 So the PR never conflicts or falls behind, and never keeps something an earlier run proposed that is no longer planned.
@@ -68,17 +69,32 @@ The default owners come from `vars` in `org.toml`, and a repo with more of them 
 
 ### renovate.json
 
-The shared policy lives in the presets in `renovate/`, which Renovate reads straight from this repo.
-Every repo owns its `renovate.json`: rules that only make sense for one repo are written there, after the presets.
+Every `renovate.json` is written out in full by this tool, nothing is read from this repo while Renovate runs.
+What a repo's file says is exactly what Renovate does there, top to bottom.
 
-The check only makes sure an existing `renovate.json` extends the presets, Renovate is never added to a repo.
-When it has to add them, it puts them first and drops whatever the presets already provide, so a repo's file is left with its own rules only.
-A file that already extends the presets is never touched again.
+The file is put together from layers, in this order:
 
-A rule that turns out to belong to one repo is moved out of the presets through `renovate/handover/<Repo>.json`.
-The same file can hand a repo a plain setting only it needs, such as `cloneSubmodules`.
-The check writes the rules in that file into the repo's `renovate.json`, updating the repo's own rule when it matches the same packages.
-Once that pull request is merged the handover file is deleted, and the repo owns the rule from then on.
+1. `renovate/default.json`: the only layer every repo gets. It holds how Renovate runs (schedule, release age, how it merges) and the GitHub Actions rules, nothing about any other kind of dependency.
+2. `renovate/rules/<name>.json`: one file per kind of dependency, such as `npm`, `nuget` or `node`. A repo gets only the ones `[renovate.uses]` in `org.toml` lists for it, in the order listed. Each carries its own grouping and its own automerge rule.
+3. `renovate/repos/<Repo>.json`: rules and settings only that repo needs. Most repos have none.
+
+A repo that is not listed under `[renovate.uses]` gets the shared layer alone.
+So a repo's file never contains a rule for something the repo does not have.
+
+`extends`, `customManagers` and `packageRules` are joined in that order, so a later rule wins where two match the same package.
+That is why `node` is listed after `npm`: it takes Node and pnpm out of the npm group and out of automerge.
+Any other setting is taken from the last layer that has it.
+Only Renovate's own presets, such as `config:recommended`, are still extended.
+
+Renovate is never added to a repo: only an existing `renovate.json` is replaced.
+
+A change is made here, never in the repo: the next sync replaces the file as a whole.
+Nothing is lost silently, though.
+Whatever the file in the repo decides that the rendered one does not, a rule, a setting or an `extends` entry, is named in the plan and in the pull request.
+So run `plan` first, and move what was changed in a repo to `renovate/repos/<Repo>.json` if it should stay.
+
+`renovate.json` is committed straight to the default branch, so a change here reaches a repo on the next `apply`.
+With `--pr` it goes into the sync pull request like every other file.
 
 Renovate opens a pull request for every update and merges minor, patch and digest updates itself once CI passes.
 Major updates always wait for a human.
@@ -136,7 +152,7 @@ The plan prints the commit each branch pointed at, so a deleted branch can be re
 Dependency updates belong to [Renovate](https://docs.renovatebot.com), which is installed on the org.
 That covers package versions, GitHub Actions versions and their SHA pins, and Docker image tags.
 org-sync does not generate `dependabot.yml` and does not bump or pin actions.
-Its only part in this is making sure existing `renovate.json` files extend the shared presets.
+Its only part in this is writing the `renovate.json` Renovate reads.
 
 ## Adding a check
 

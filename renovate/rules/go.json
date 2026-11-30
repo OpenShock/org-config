@@ -1,0 +1,13 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "For repos with Go module dependencies",
+  "packageRules": [
+    {
+      "description": "One PR for all non-major Go module updates, which merges itself. Majors always wait for a human",
+      "matchManagers": ["gomod"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "go non-major",
+      "automerge": true
+    }
+  ]
+}

@@ -1,4 +1,5 @@
 {
+  "description": "Settings only the Firmware needs",
   "cloneSubmodules": true,
   "cloneSubmodulesFilter": ["frontend/packages/svelte-core"]
 }
