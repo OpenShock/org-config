@@ -1,13 +1,12 @@
 name: sync-direct
 
-# Pushes the files org.toml marks as `direct`, such as renovate.json, to every repo that uses them.
-# The presets in renovate/ are read by Renovate straight from this repo and need no sync.
+# Commits the renovate.json rendered from renovate/ straight to every repo that already uses Renovate.
 on:
   push:
     branches: [master]
     paths:
       - org.toml
-      - templates/renovate/**
+      - renovate/**
   workflow_dispatch:
 
 permissions:
@@ -39,6 +38,6 @@ jobs:
           private-key: ${{ secrets.ORG_SYNC_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
 
-      - run: python -m orgsync apply --check files --only-direct --yes
+      - run: python -m orgsync apply --check renovate --yes
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}

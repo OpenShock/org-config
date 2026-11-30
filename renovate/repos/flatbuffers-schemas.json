@@ -1,0 +1,11 @@
+{
+  "description": "Rules only flatbuffers-schemas needs",
+  "packageRules": [
+    {
+      "description": "FlatSharp changes generated code, so it gets its own PR and a human",
+      "matchPackageNames": ["FlatSharp.**"],
+      "groupName": "flatsharp",
+      "automerge": false
+    }
+  ]
+}

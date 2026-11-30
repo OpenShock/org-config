@@ -19,6 +19,10 @@ MIN_BUDGET = 1000
 Plan = list[tuple[Repo, list[tuple[Check, Result]]]]
 
 
+def _describe(error: Exception) -> str:
+    return error.message if isinstance(error, gh.GhError) else f'{type(error).__name__}: {error}'
+
+
 def build_plan(cfg: Config, checks: list[Check], only: list[str], skip: list[str], jobs: int) -> Plan:
     everything = list_repos(cfg.org)
     unknown = cfg.unknown_repos([r.name for r in everything])
@@ -32,13 +36,17 @@ def build_plan(cfg: Config, checks: list[Check], only: list[str], skip: list[str
     repos = [r for r in repos if r.name.lower() not in skipped]
 
     def examine(repo: Repo) -> list[tuple[Check, Result]]:
-        load_tree(repo)
+        # One repo that cannot be read or checked must not take the whole run down with it.
+        try:
+            load_tree(repo)
+        except Exception as e:
+            return [(checks[0], Result(notes=[f'could not read the file tree, nothing was checked: {_describe(e)}']))]
         results = []
         for check in checks:
             try:
                 result = run(check.name, repo, cfg)
-            except gh.GhError as e:
-                result = Result(notes=[f'check failed: {e.message}'])
+            except Exception as e:
+                result = Result(notes=[f'check failed: {_describe(e)}'])
             if repo.truncated:
                 result.notes.append('file tree was truncated by GitHub, results may be incomplete')
             results.append((check, result))
@@ -69,13 +77,12 @@ def print_plan(plan: Plan, show_diff: bool) -> tuple[int, int]:
         lines = []
         for check, result in results:
             for path, content in result.files.items():
-                where = f', straight to {repo.default_branch}' if path in result.direct else ''
-                lines.append(f'  [{check.name}] {"delete" if content is None else "write"} {path}{where}')
+                lines.append(f'  [{check.name}] {"delete" if content is None else "write"} {path}')
                 if show_diff:
                     before = (repo.read(path) or '').splitlines()
                     after = (content or '').splitlines()
                     lines += [f'      {d}' for d in difflib.unified_diff(before, after, 'current', 'desired', lineterm='', n=2)]
-            lines += [f'  [{check.name}]   {d}' for d in result.details + result.direct_details]
+            lines += [f'  [{check.name}]   {d}' for d in result.details]
             lines += [f'  [{check.name}] {c.summary}' for c in result.api]
             lines += [f'  [{check.name}] ! {n}' for n in result.notes]
             changes += len(result.files) + len(result.api)
@@ -95,8 +102,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--skip', nargs='+', default=[], metavar='REPO', help='leave these repos out')
     parser.add_argument('--check', nargs='+', default=[], choices=list(BY_NAME), help='run only these checks')
     parser.add_argument('--diff', action='store_true', help='show file diffs in the plan')
-    parser.add_argument('--direct', action='store_true', help='commit to the default branch instead of opening PRs')
-    parser.add_argument('--only-direct', action='store_true', help='apply only the files that go straight to the default branch')
+    how = parser.add_mutually_exclusive_group()
+    how.add_argument('--direct', action='store_true', help='commit every file change to the default branch')
+    how.add_argument('--pr', action='store_true', help='open a pull request for every file change, also those committed directly by default')
     parser.add_argument('--yes', action='store_true', help='apply without asking')
     parser.add_argument('--jobs', type=int, default=8)
     args = parser.parse_args(argv)
@@ -121,21 +129,20 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as e:
         print(f'refusing to run, {e}')
         return 2
-    changes, _ = print_plan(plan, args.diff)
+    print_plan(plan, args.diff)
     after = gh.rate_limits()
     print('API budget: ' + ', '.join(
         f'{name} used {max(0, before[name]["remaining"] - after[name]["remaining"])}, {after[name]["remaining"]} of {after[name]["limit"]} left'
         for name in ('core', 'graphql')))
-    if args.command == 'plan':
-        return 1 if changes else 0
-
+    # Destructive checks only count, and are only applied, when named with --check.
     held_back = [c.name for c in checks if c.destructive and c.name not in args.check]
+    todo = [(repo, [(c, r) for c, r in results if r.drift and c.name not in held_back]) for repo, results in plan]
+    todo = [(repo, results) for repo, results in todo if results]
+    if args.command == 'plan':
+        return 1 if todo else 0
+
     if held_back:
         print(f'not applying {", ".join(held_back)}: destructive, name it with --check to apply')
-    todo = [(repo, [(c, r) for c, r in results if r.drift and c.name not in held_back]) for repo, results in plan]
-    if args.only_direct:
-        todo = [(repo, [(c, r) for c, r in results if r.direct]) for repo, results in todo]
-    todo = [(repo, results) for repo, results in todo if results]
     login = gh.current_login()
     if login is None and cfg.bot_app:
         login = 'the GitHub App'
@@ -143,15 +150,21 @@ def main(argv: list[str] | None = None) -> int:
         print(f'gh is logged in as {login}, expected {cfg.bot_account}: run `gh auth switch -u {cfg.bot_account}` first')
         return 2
     if not args.yes:
-        mode = 'one direct commit per repo' if args.direct else 'one pull request per repo'
-        answer = input(f'apply to {len(todo)} repo(s) as {login}, file changes as {mode}? [y/N] ')
+        straight = ', '.join(c.name for c in checks if c.direct)
+        mode = ('one direct commit per repo' if args.direct else 'one pull request per repo' if args.pr or not straight
+                else f'{straight} committed to the default branch, the rest as one pull request per repo')
+        try:
+            answer = input(f'apply to {len(todo)} repo(s) as {login}, file changes as {mode}? [y/N] ')
+        except EOFError:
+            print('\nnothing to answer the question, pass --yes to apply without asking')
+            return 2
         if answer.strip().lower() != 'y':
             print('aborted')
             return 1
 
     failed = False
     for repo, results in todo:
-        for line in apply(repo, results, args.direct, args.only_direct):
+        for line in apply(repo, results, True if args.direct else False if args.pr else None):
             failed |= line.startswith('FAILED')
             print(f'{repo.name}: {line}')
     return 1 if failed else 0

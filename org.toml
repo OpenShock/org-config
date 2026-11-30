@@ -12,50 +12,84 @@ exclude = []
 
 # Any section below also accepts `include`, `exclude` and `visibility = "public" | "private"`.
 
-# --- managed files: copied verbatim from a template, {org} and {repo} are substituted ---
+# --- managed files: copied from a template, {org}, {repo} and the rule's own `vars` are substituted ---
 
-[[files.managed]]
-path = "SECURITY.md"
-template = "templates/SECURITY.md"
-visibility = "public"
-# .github holds the full policy every stub links to.
-# API, Frontend and Firmware carry hand-written files with component-specific scope.
-exclude = [".github", "API", "Frontend", "Firmware"]
-# Other locations GitHub also reads, removed so there is exactly one copy.
-remove = [".github/SECURITY.md", "docs/SECURITY.md"]
+# SECURITY.md is not managed: every repo inherits the policy in the .github repo, see community.forbidden_files.
 
-# Named users rather than a team: a team is ignored unless it has write access to the repo.
-# The four excluded repos get their CODEOWNERS from the security policy work.
+# Owners are always named users, never a team: a team is ignored unless it has write access to the repo.
 [[files.managed]]
 path = ".github/CODEOWNERS"
 template = "templates/CODEOWNERS"
 visibility = "public"
-exclude = [".github", "API", "Frontend", "Firmware"]
+exclude = [".github"]
 remove = ["CODEOWNERS", "docs/CODEOWNERS"]
+# {owners} is who reviews everything else, /SECURITY.md and /.github/ stay with the two maintainers.
+vars = { owners = "@hhvrc @LucHeart" }
 
-# Only repos that already use Renovate are kept in step, it is never added to a repo.
-# The shared file just extends the presets in renovate/.
-# A repo with needs of its own gets its whole file from templates/renovate/repos/<Repo>/renovate.json.
-[[files.managed]]
+# Repos whose default owners differ from that, in who they are or in who is asked first.
+[files.managed.repo_vars]
+API = { owners = "@LucHeart @hhvrc" }
+3DPrints = { owners = "@nullstalgia @LucHeart @hhvrc" }
+Firmware = { owners = "@hhvrc @nullstalgia @LucHeart" }
+Hardware = { owners = "@nullstalgia @LucHeart @hhvrc" }
+flatbuffers-schemas = { owners = "@hhvrc @LucHeart @nullstalgia" }
+
+# --- renovate.json: written out in full, nothing is read from this repo at run time ---
+# Every existing renovate.json is rendered from the files below and replaced as a whole.
+# Renovate is never added to a repo. What a repo's own edit decided is named in the plan before it is overwritten.
+
+[renovate]
 path = "renovate.json"
-template = "templates/renovate/shared/renovate.json"
-overrides = "templates/renovate/repos"
-only_existing = true
-# Committed straight to the default branch instead of going through a pull request.
-direct = true
+# The only layer every repo gets: how Renovate runs, and the GitHub Actions rules.
+shared = "renovate/default.json"
+# One file per kind of dependency. A repo gets only the ones listed for it below.
+rules = "renovate/rules"
+# <Repo>.json in this folder comes last, with the rules and settings only that repo needs.
+repos = "renovate/repos"
+
+# Which rule files a repo gets, in the order they are written into its renovate.json: a later rule wins.
+# A repo that is not listed gets the shared layer and nothing else.
+[renovate.uses]
+API = ["npm", "nuget", "dotnet"]
+Desktop = ["nuget"]
+Desktop-Modules = ["nuget"]
+DiscordBot = ["npm", "node", "nuget", "dotnet"]
+DiscordManagerBot = ["nuget", "dotnet"]
+DummyHub = ["go"]
+Firmware = ["npm", "node", "python"]
+flatbuffers-schemas = ["nuget"]
+Frontend = ["npm", "node"]
+"Integrations.LethalCompany" = ["nuget"]
+"Integrations.RiskOfRain2" = ["nuget"]
+"Integrations.Twitch" = ["nuget"]
+Interception = ["nuget"]
+"Internal.Net" = ["nuget", "dotnet"]
+Medal = ["nuget"]
+MinimalEvents = ["nuget"]
+"OpenShock.org" = ["npm", "node"]
+org-config = ["python"]
+release-tool = ["go"]
+RepositoryServer = ["nuget", "dotnet"]
+"SDK.CSharp" = ["nuget", "dotnet"]
+"SDK.Python" = ["python"]
+Sentry = ["nuget"]
+ShockOSC = ["nuget"]
+svelte-core = ["npm"]
+VROverlay = ["nuget"]
+Wiki = ["npm"]
 
 # --- community health files ---
 # Report-only unless stated otherwise. `files` and `any_of` are regexes matched against the whole path.
 
 # The hand-written security policies must keep the shared reporting block.
-# The numbers live in four places: the org policy, templates/SECURITY.md and these three files.
+# The numbers live in four places: the org policy and these three files.
 [[community.must_contain]]
 name = "shared reporting block"
 include = ["API", "Frontend", "Firmware"]
 files = ["SECURITY\\.md"]
 missing = "report"
 contains = [
-    "https://github.com/{org}/.github/blob/main/SECURITY.md",
+    "https://github.com/{org}/.github/blob/master/SECURITY.md",
     "https://github.com/{org}/{repo}/security/advisories/new",
     "security@openshock.org",
     "within 3 working days (7 days at most)",
@@ -69,15 +103,18 @@ name = "link to the org contributing guide and the security notice"
 visibility = "public"
 exclude = [".github"]
 files = ["(\\.github/|docs/)?CONTRIBUTING\\.md"]
-contains = ["https://github.com/{org}/.github/blob/main/CONTRIBUTING.md", "SECURITY"]
+contains = ["https://github.com/{org}/.github/blob/master/CONTRIBUTING.md", "SECURITY"]
 
-# The policy must be discoverable from the README, not only from the Security tab.
-[[community.must_contain]]
-name = "README link to the security policy"
+# Every README ends with the same sections, in this order: the security policy, then sponsoring.
+# A section with the same heading, or one listed in `replaces`, is taken out wherever it is first, so it never appears twice.
+# {policy} is the repo's own SECURITY.md where it has one, the org policy otherwise.
+# In the .github repo that is profile/README.md, the org's profile page.
+[[community.readme_sections]]
 visibility = "public"
-exclude = [".github"]
-files = ["(?i)readme\\.md"]
-contains = ["SECURITY.md"]
+sections = [
+    { template = "templates/README-security.md" },
+    { template = "templates/README-sponsor.md", replaces = ["Support", "Support development!", "Support development", "Sponsors", "Donate"] },
+]
 
 # security@ is the security contact, admin@ stays for code of conduct and privacy matters.
 [[community.must_not_contain]]
@@ -98,6 +135,14 @@ reason = "inherited from the .github repo"
 exclude = [".github"]
 files = ["(\\.github/|docs/)?(CODE_OF_CONDUCT|SUPPORT)\\.md", "\\.github/VULNERABILITY_REPORT\\.ya?ml"]
 # Removed through a PR, set to false to only report them.
+delete = true
+
+# The security policy is inherited the same way, so a local copy would replace the whole org policy.
+# API, Frontend and Firmware carry hand-written files with component-specific scope.
+[[community.forbidden_files]]
+reason = "the security policy is inherited from the .github repo"
+exclude = [".github", "API", "Frontend", "Firmware"]
+files = ["(\\.github/|docs/)?SECURITY\\.md"]
 delete = true
 
 # Not inheritable, every repo needs its own.
@@ -197,7 +242,7 @@ Firmware = [{ actor_id = 4141223, actor_type = "Integration", bypass_mode = "alw
 secret_scanning = true
 secret_scanning_push_protection = true
 vulnerability_alerts = true
-# SECURITY.md points reporters at this.
+# The security policy points reporters at this.
 private_vulnerability_reporting = true
 
 [settings.private]

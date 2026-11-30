@@ -15,13 +15,15 @@ python -m orgsync plan                      # read-only: show all drift
 python -m orgsync plan --diff --only API    # with file diffs, one repo
 python -m orgsync plan --check rulesets     # one check
 
-python -m orgsync apply                     # one PR per repo, plus settings and rulesets
-python -m orgsync apply --direct            # commit to default branches instead of opening PRs
+python -m orgsync apply                     # renovate.json committed directly, one PR per repo for the rest, plus settings and rulesets
+python -m orgsync apply --direct            # commit every file change to default branches
+python -m orgsync apply --pr                # open PRs for every file change, renovate.json included
 python -m orgsync apply --check branches    # delete orphaned branches
-python -m orgsync apply --only-direct       # only the files that skip the PR, see renovate.json
+python -m orgsync apply --check renovate    # only renovate.json, what the sync-direct workflow runs
 ```
 
 `plan` exits with 1 when there is drift, so it can run on a schedule.
+Branch deletions are always listed, but only count as drift when asked for with `--check branches`.
 `apply` prints the plan first and asks before doing anything.
 It refuses to run unless `gh` is logged in as the `bot_account` from `org.toml`, or holds a GitHub App token when `bot_app = true`.
 
@@ -38,7 +40,8 @@ All of them are configured in [`org.toml`](org.toml).
 
 | Check | Keeps even | How it is applied |
 | --- | --- | --- |
-| `files` | Managed files such as `SECURITY.md` and `renovate.json`, copied from `templates/` | PR |
+| `files` | Managed files such as `CODEOWNERS`, filled in from `templates/` | PR |
+| `renovate` | An existing `renovate.json` is the one rendered from `renovate/` | Commit to the default branch, PR with `--pr` |
 | `community` | Rules about community files: required, forbidden, must contain, must not contain; issue template security link | Notes, PR for a missing issue template `config.yml` |
 | `actions` | An allowlist of actions, and banned actions | Notes, PR for a rewritten banned action |
 | `msbuild` | Selected properties in `Directory.Build.props` | PR |
@@ -46,37 +49,58 @@ All of them are configured in [`org.toml`](org.toml).
 | `settings` | Merge policy and security features | API |
 | `branches` | Deletes orphaned `feat/`, `fix/`, `chore/`, ... branches | API, only with `--check branches` |
 
-All file changes for a repo arrive together: one commit on the `chore/org-sync` branch and one PR per repo, with the description grouped by check.
-Running `apply` again while that PR is open adds a commit to it instead of opening a second one.
+All other file changes for a repo arrive together: one commit on the `chore/org-sync` branch and one PR per repo, with the description grouped by check.
+Running `apply` again while that PR is open updates it instead of opening a second one.
+The branch is rebuilt every time: the default branch as it is now, plus one commit with every planned change.
+So the PR never conflicts or falls behind, and never keeps something an earlier run proposed that is no longer planned.
+The branch belongs to the tool, changes pushed to it by hand are lost.
+Where a ruleset forbids force-pushes the branch is replaced instead, which closes the old PR and opens a new one.
 
 Lines starting with `!` in the plan are notes: things the tool noticed but will not change on its own.
 
 ### files and community
 
-`SECURITY.md` is a short stub that links to the full policy in the `.github` repo.
-A repo-level `SECURITY.md` replaces the org default entirely, so the stub never restates scope or rules that could drift.
-`.github`, `API`, `Frontend` and `Firmware` are excluded because they carry hand-written policies; the `community` check verifies those still contain the shared reporting block.
+The security policy lives in the `.github` repo, and GitHub shows it for every repo that has no `SECURITY.md` of its own.
+A repo-level `SECURITY.md` replaces the org policy entirely, so local copies are removed, like the other inherited community files.
+`API`, `Frontend` and `Firmware` keep hand-written policies; the `community` check verifies those still contain the shared reporting block.
+
+`CODEOWNERS` is not inherited, so every public repo gets its own copy.
+Owners are named users, never a team.
+The default owners come from `vars` in `org.toml`, and a repo with more of them is listed under `repo_vars`.
 
 ### renovate.json
 
-Only repos that already have a `renovate.json` are kept in step, Renovate is never added to a repo.
+Every `renovate.json` is written out in full by this tool, nothing is read from this repo while Renovate runs.
+What a repo's file says is exactly what Renovate does there, top to bottom.
 
-```
-renovate/                        presets, read by Renovate straight from this repo
-templates/renovate/
-  shared/renovate.json           the file every repo gets, it only extends the presets
-  repos/<Repo>/renovate.json     the whole file for a repo with needs of its own
-```
+The file is put together from layers, in this order:
+
+1. `renovate/default.json`: the only layer every repo gets. It holds how Renovate runs (schedule, release age, how it merges) and the GitHub Actions rules, nothing about any other kind of dependency.
+2. `renovate/rules/<name>.json`: one file per kind of dependency, such as `npm`, `nuget` or `node`. A repo gets only the ones `[renovate.uses]` in `org.toml` lists for it, in the order listed. Each carries its own grouping and its own automerge rule.
+3. `renovate/repos/<Repo>.json`: rules and settings only that repo needs. Most repos have none.
+
+A repo that is not listed under `[renovate.uses]` gets the shared layer alone.
+So a repo's file never contains a rule for something the repo does not have.
+
+`extends`, `customManagers` and `packageRules` are joined in that order, so a later rule wins where two match the same package.
+That is why `node` is listed after `npm`: it takes Node and pnpm out of the npm group and out of automerge.
+Any other setting is taken from the last layer that has it.
+Only Renovate's own presets, such as `config:recommended`, are still extended.
+
+Renovate is never added to a repo: only an existing `renovate.json` is replaced.
+
+A change is made here, never in the repo: the next sync replaces the file as a whole.
+Nothing is lost silently, though.
+Whatever the file in the repo decides that the rendered one does not, a rule, a setting or an `extends` entry, is named in the plan and in the pull request.
+So run `plan` first, and move what was changed in a repo to `renovate/repos/<Repo>.json` if it should stay.
+
+`renovate.json` is committed straight to the default branch, so a change here reaches a repo on the next `apply`.
+With `--pr` it goes into the sync pull request like every other file.
 
 Renovate opens a pull request for every update and merges minor, patch and digest updates itself once CI passes.
 Major updates always wait for a human.
 
-Rules for everyone go into `renovate/`, and take effect as soon as they are on `master`.
-Rules for one repo go into that repo's file here, as extra `extends` or `packageRules` next to the two shared presets.
-A rule added to `renovate.json` in the repo itself is overwritten on the next sync.
-
-`renovate.json` is marked `direct = true` in `org.toml`, so it is committed straight to each default branch instead of going through a pull request.
-The `sync-direct` workflow does that whenever `templates/renovate/` or `org.toml` changes on `master`.
+The `sync-direct` workflow runs that `apply` whenever `renovate/` or `org.toml` changes on `master`.
 It runs as a GitHub App, which needs:
 
 | Where | What |
@@ -138,7 +162,8 @@ The plan prints the commit each branch pointed at, so a deleted branch can be re
 
 Dependency updates belong to [Renovate](https://docs.renovatebot.com), which is installed on the org.
 That covers package versions, GitHub Actions versions and their SHA pins, and Docker image tags.
-org-sync does not generate `dependabot.yml`, does not bump or pin actions, and leaves `renovate.json` alone.
+org-sync does not generate `dependabot.yml` and does not bump or pin actions.
+Its only part in this is writing the `renovate.json` Renovate reads.
 
 ## Adding a check
 
@@ -150,3 +175,11 @@ A `Result` holds file changes, API calls and notes; delivery is handled for you.
 ```sh
 python -m unittest discover -s tests
 ```
+
+## Security
+
+Found a security vulnerability? **Please do not open a public issue.** Report it privately as described in the [OpenShock security policy](https://github.com/OpenShock/.github/blob/master/SECURITY.md).
+
+## Sponsor
+
+You can support the OpenShock dev team here: [Sponsor OpenShock](https://github.com/sponsors/OpenShock)

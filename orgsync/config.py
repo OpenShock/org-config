@@ -30,18 +30,25 @@ class Config:
     def unknown_repos(self, names: list[str]) -> list[str]:
         """Per-repo folders and settings that name no active repo.
 
-        A misspelled or renamed repo would otherwise lose its own files without anyone noticing.
+        A misspelled or renamed repo would otherwise lose its own rulesets without anyone noticing.
         """
         known = {n.lower() for n in names}
-        folders = ['rulesets/repos', *(r['overrides'] for r in self.section('files').get('managed', []) if 'overrides' in r)]
         problems = [
-            f'{folder}/{child.name}'
-            for folder in folders
-            for child in sorted(self.path(folder).glob('*'))
+            f'rulesets/repos/{child.name}'
+            for child in sorted(self.path('rulesets/repos').glob('*'))
             if child.is_dir() and child.name.lower() not in known
         ]
+        own = self.section('renovate').get('repos', 'renovate/repos')
+        problems += [f'{own}/{f.name}' for f in sorted(self.path(own).glob('*.json')) if f.stem.lower() not in known]
+        rules = self.path(self.section('renovate').get('rules', 'renovate/rules'))
+        for name, used in self.section('renovate').get('uses', {}).items():
+            if name.lower() not in known:
+                problems.append(f'renovate.uses.{name}')
+            problems += [f'renovate.uses.{name}: no rule file {rule}.json' for rule in used if not (rules / f'{rule}.json').is_file()]
         for rule in self.section('rulesets').get('managed', []):
             problems += [f'extra_bypass.{name} for {rule["file"]}' for name in rule.get('extra_bypass', {}) if name.lower() not in known]
+        for rule in self.section('files').get('managed', []):
+            problems += [f'repo_vars.{name} for {rule["path"]}' for name in rule.get('repo_vars', {}) if name.lower() not in known]
         return problems
 
 

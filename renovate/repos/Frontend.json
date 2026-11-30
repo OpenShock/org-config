@@ -1,0 +1,11 @@
+{
+  "description": "Rules only the Frontend needs",
+  "packageRules": [
+    {
+      "description": "The pnpm patch is keyed to an exact SignalR version, so bumps need the patch refreshed by hand",
+      "matchPackageNames": ["@microsoft/signalr"],
+      "groupName": null,
+      "automerge": false
+    }
+  ]
+}

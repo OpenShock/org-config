@@ -1,42 +1,30 @@
-"""Managed files: copied verbatim from a template into every matching repo."""
-
-import pathlib
+"""Managed files: copied from a template into every matching repo, with a few placeholders filled in."""
 
 from ..config import Config, applies
 from ..model import Repo, Result
 
 
-def template_for(repo: Repo, rule: dict, cfg: Config) -> pathlib.Path:
-    """The rule's template, or the repo's own file from the `overrides` folder when it has one."""
-    if 'overrides' in rule:
-        for folder in cfg.path(rule['overrides']).glob('*'):
-            own = folder / pathlib.PurePosixPath(rule['path']).name
-            if folder.name.lower() == repo.name.lower() and own.is_file():
-                return own
-    return cfg.path(rule['template'])
-
-
 def _managed(repo: Repo, cfg: Config) -> list[dict]:
-    rules = [r for r in cfg.section('files').get('managed', []) if applies(repo, r)]
-    # Some files are only kept in step where a repo already opted in by having one.
-    return [r for r in rules if not r.get('only_existing', False) or r['path'] in repo.tree]
+    return [r for r in cfg.section('files').get('managed', []) if applies(repo, r)]
+
+
+def render(template: str, repo: Repo, rule: dict) -> str:
+    """Fills in {org}, {repo} and the rule's `vars`, where `repo_vars` holds what one repo does differently."""
+    own = next((v for name, v in rule.get('repo_vars', {}).items() if name.lower() == repo.name.lower()), {})
+    for key, value in {**rule.get('vars', {}), **own, 'org': repo.org, 'repo': repo.name}.items():
+        template = template.replace('{' + key + '}', value)
+    return template
 
 
 def check(repo: Repo, cfg: Config) -> Result:
     result = Result()
     for rule in _managed(repo, cfg):
-        template = template_for(repo, rule, cfg).read_text(encoding='utf-8')
-        wanted = template.replace('{org}', repo.org).replace('{repo}', repo.name)
+        wanted = render(cfg.path(rule['template']).read_text(encoding='utf-8'), repo, rule)
         path = rule['path']
         current = repo.read(path)
         if current != wanted:
             result.files[path] = wanted
-            detail = f'{"update" if current is not None else "add"} `{path}`'
-            if rule.get('direct', False):
-                result.direct.add(path)
-                result.direct_details.append(detail)
-            else:
-                result.details.append(detail)
+            result.details.append(f'{"update" if current is not None else "add"} `{path}`')
         # Copies in other locations would shadow or contradict the managed one.
         for other in rule.get('remove', []):
             if other in repo.tree:
