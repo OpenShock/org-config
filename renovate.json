@@ -6,6 +6,7 @@
   "automergeType": "pr",
   "automergeStrategy": "squash",
   "platformAutomerge": false,
+  "updateNotScheduled": false,
   "packageRules": [
     {
       "description": "One PR for all GitHub Actions updates",
