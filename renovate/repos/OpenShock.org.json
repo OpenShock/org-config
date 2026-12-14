@@ -1,0 +1,5 @@
+{
+  "description": "Settings only OpenShock.org needs",
+  "cloneSubmodules": true,
+  "cloneSubmodulesFilter": ["packages/svelte-core"]
+}
